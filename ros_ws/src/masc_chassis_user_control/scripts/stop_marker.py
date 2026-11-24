@@ -26,7 +26,22 @@ def _median_pair_slope(points, axis, min_span):
     return float(np.median(numerator[valid]/denominator[valid]))
 
 
-def detect_stop_markers(mask, points, config, reference=None, diagnostics=None):
+def _joined_bar_length(proposals, x, y, ux, uy, length, crossing, arm, width, height):
+    """允许同一横线的两侧边缘被 Hough 分成两段，要求共线且间隙有限。"""
+    for x1, y1, x2, y2 in proposals:
+        ax, ay, bx, by = x1-x, y1-y, x2-x, y2-y
+        if max(abs(ax*uy-ay*ux), abs(bx*uy-by*ux)) > .0125*height:
+            continue
+        lo, hi = sorted((ax*ux+ay*uy, bx*ux+by*uy))
+        if max(lo-length, -hi) > .08*width:
+            continue
+        left, right = min(0., lo), max(length, hi)
+        if crossing-left >= arm and right-crossing >= arm:
+            return right-left
+    return None
+
+
+def detect_stop_markers(mask, points, config, reference=None, diagnostics=None, *, tracked_y=None):
     """输入同尺寸单通道蓝线掩膜、实测中线点；输出横线交点及后续主线类别。"""
     diagnostics = {} if diagnostics is None else diagnostics
     diagnostics.clear()
@@ -78,14 +93,22 @@ def detect_stop_markers(mask, points, config, reference=None, diagnostics=None):
         if abs(denominator) < 1e-6:
             continue
         fraction = (slope*y1+intercept-x1)/denominator
-        arm = width*config.stop_marker_min_arm_ratio
-        if min(fraction, 1-fraction)*length < arm:
-            reject('two_sided_arms')
-            continue  # 必须两侧都有横线，不能把普通 L 形弯道当站点。
         cx, cy = x1+fraction*dx, y1+fraction*dy
         if not (0 <= cx < width and 0 <= cy < height):
             continue
+        arm = width*config.stop_marker_min_arm_ratio
         ux, uy = dx/length, dy/length
+        joined_length = None
+        if min(fraction, 1-fraction)*length < arm:
+            # 仅为已连续识别过的同一停车横线恢复分段候选。
+            if tracked_y is not None and abs(cy-tracked_y) <= .08*height:
+                joined_length = _joined_bar_length(proposals, x1, y1, ux, uy, length,
+                                                   fraction*length, arm, width, height)
+            if joined_length is None:
+                reject('two_sided_arms')
+                continue  # 必须两侧都有横线，不能把普通 L 形弯道当站点。
+            diagnostics['joined_segments'] += 1
+            length = joined_length
         nx, ny = -uy, ux
         # 用两侧横线的实体像素确定厚度中心，而不是把 Canny 的某条边当停车位置。
         radius = int(length/2 + .06*height)
@@ -96,8 +119,13 @@ def detect_stop_markers(mask, points, config, reference=None, diagnostics=None):
         along, normal = px*ux+py*uy, px*nx+py*ny
         wing = ((np.abs(along) >= arm) & (np.abs(along) <= length/2)
                 & (np.abs(normal) <= .04*height))
-        if np.count_nonzero(wing & (along < 0)) < 8 or np.count_nonzero(wing & (along > 0)) < 8:
+        left_wing, right_wing = wing & (along < 0), wing & (along > 0)
+        if np.count_nonzero(left_wing) < 8 or np.count_nonzero(right_wing) < 8:
             reject('wing_pixels')
+            continue
+        if joined_length is not None and abs(
+                np.median(normal[left_wing])-np.median(normal[right_wing])) > .0125*height:
+            reject('joined_arms_not_collinear')
             continue
         offsets = normal[wing]
         if np.percentile(offsets, 95)-np.percentile(offsets, 5) > .06*height:
@@ -106,7 +134,7 @@ def detect_stop_markers(mask, points, config, reference=None, diagnostics=None):
         offset = float(np.median(offsets))
         cx, cy = cx+offset*nx, cy+offset*ny
         # 用两侧实体像素按列估计横线中心轴，避免挑中上/下边缘或不同短边而改变交点。
-        if abs(dx) > .3*length:
+        if abs(ux) > .3:
             wing_x, wing_y = (xs+left)[wing], (ys+top)[wing]
             samples = []
             bin_width = max(3, int(.01*width))
@@ -277,6 +305,7 @@ class StopMarkerGate:
         remaining = list(candidates)
         if not self.startup_checked:
             if (config.drive_direction == 'reverse' and config.reverse_ignore_start_marker
+                    and not config.reverse_skip_intermediate_markers
                     or config.drive_direction == 'forward' and config.forward_ignore_start_marker):
                 # 前进启动时，整幅画面内最近的一根横线都可以作为出发线。
                 # 只取消这一根的停车判断，不放宽后续站点的到位容差。

@@ -480,6 +480,7 @@ module.main()
         node.mounting[2, 3] = .15
         node.current_tool.return_value = node.pre.copy()
         node.direction_for.side_effect = lambda pose: controller.direction_for(node, pose)
+        node.descent_feedback.side_effect = lambda: controller.descent_feedback(node)
         node.axial_force.side_effect = lambda force: controller.axial_force(node, force)
         node.handle_force_sample.side_effect = lambda force: controller.handle_force_sample(node, force)
         node.rotation_ok.return_value = True
@@ -512,6 +513,11 @@ module.main()
         np.testing.assert_allclose(node.command[:3, 3], node.line_start[:3, 3]+node.axis*.0251)
         node.command[:3, 3] = node.line_start[:3, 3]+node.axis*.04
         node.current_tool.return_value = node.command.copy()
+        node.current_tool.return_value[:3, 3] -= node.axis*.002
+        node.ik.reset_mock()
+        controller.descend_step(node)
+        node.ik.call_async.assert_not_called()
+        node.current_tool.return_value = node.command.copy()
         with self.assertRaisesRegex(RuntimeError, '额外接近行程已用完'):
             controller.descend_step(node)
         node.cfg['continue_until_contact'] = False
@@ -519,6 +525,52 @@ module.main()
         node.current_tool.return_value = node.command.copy()
         controller.descend_step(node)
         self.assertEqual(node.state.call_args.args[0], 'COMPLIANT_HOLD')
+
+    def test_admittance_holds_target_until_actual_tool_catches_up(self):
+        from moveit_msgs.msg import MoveItErrorCodes
+        controller, node = self.probe_node()
+        node.command[:3, 3] += node.axis*.004
+        controller.descend_step(node)
+        node.ik.call_async.assert_not_called()
+
+        node.current_tool.return_value[:3, 3] += node.axis*.00005
+        controller.descend_step(node)
+        callback = node.wait.call_args.args[1]
+        result = MagicMock()
+        result.error_code.val = MoveItErrorCodes.SUCCESS
+        node.publish_target.reset_mock()
+        node.current_tool.return_value[:3, 3] -= node.axis*.00005
+        callback(result)
+        node.publish_target.assert_not_called()
+
+        node.current_tool.return_value[:3, 3] += node.axis*.00005
+        controller.descend_step(node)
+        node.wait.call_args.args[1](result)
+        np.testing.assert_allclose(node.command[:3, 3],
+                                  node.line_start[:3, 3]+node.axis*.00405)
+
+    def test_admittance_keeps_building_contact_force_with_stationary_feedback(self):
+        controller, node = self.probe_node()
+        # 流式导纳允许 3 mm 反向让位。贴住工件时位姿可暂时不动，
+        # 但仍须允许有界推进，直到轴向力达到接触阈值。
+        node.axis = np.array([0., 0., -1.])
+        node.command[:3, 3] += node.axis*.003
+        controller.handle_force_sample(node, node.axis*19.9)
+        node.set_enabled.assert_not_called()
+        controller.descend_step(node)
+        request = node.ik.call_async.call_args.args[0]
+        self.assertAlmostEqual(request.ik_request.pose_stamped.pose.position.z,
+                               node.line_start[2, 3]-.0031)
+
+        controller.handle_force_sample(node, node.axis*20.)
+        node.set_enabled.assert_called_once_with(False, node.begin_hold)
+        self.assertEqual(node.state.call_args.args[0], 'STOP_CONTACT')
+
+    def test_admittance_faults_on_excessive_tracking_error(self):
+        controller, node = self.probe_node()
+        node.command[:3, 3] += node.axis*.0055
+        with self.assertRaisesRegex(RuntimeError, '导纳跟踪误差过大：5.50 mm，上限 5 mm'):
+            controller.descend_step(node)
 
     def test_admittance_speed_changes_at_nominal_without_fast_overshoot(self):
         controller, node = self.probe_node()

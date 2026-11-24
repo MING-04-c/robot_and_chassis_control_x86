@@ -6,5 +6,6 @@ if [[ "$EUID" -ne 0 ]]; then
   echo 'Run with sudo: protection needs permission to stop services and power off this computer.' >&2
   exit 1
 fi
-exec /usr/bin/python3 "$protection_dir/power_loss_protection.py" run \
-  --config "${1:-$protection_dir/config.json}"
+config_path="${1:-$protection_dir/config.json}"
+if (( $# )); then shift; fi
+exec /usr/bin/python3 "$protection_dir/power_loss_protection.py" run --config "$config_path" "$@"

@@ -40,7 +40,8 @@ class MarkerLatencyTests(unittest.TestCase):
         node = SimpleNamespace(
             config=ControlConfig(), marker_stamp=None, input_timeout=.5,
             status={'image_height': 48, 'image_width': 64, 'processing_ms': 12.},
-            path_points=[], marker_gate=SimpleNamespace(reference_marker=None),
+            path_points=[], marker_gate=SimpleNamespace(reference_marker=None,
+                arrived=False, marker={'y': 25.}, confirmations=3),
             marker_worker=SimpleNamespace(submit=requests.append),
             get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=10_600_000_000)))
         LineFollowNode.accept_marker_mask(node, mask)
@@ -48,6 +49,7 @@ class MarkerLatencyTests(unittest.TestCase):
         mask.header.stamp.nanosec = 400_000_000
         LineFollowNode.accept_marker_mask(node, mask)
         self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0][-1], 25.)
         with patch('line_follow_node.time.monotonic', side_effect=[20., 20.02, 20.02]):
             request = list(requests[0])
             request[5] = 19.95

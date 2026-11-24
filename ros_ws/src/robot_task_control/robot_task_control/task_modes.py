@@ -2,6 +2,20 @@
 from copy import deepcopy
 
 
+def local_station_inspection(flow):
+    steps = flow['steps']
+    forward = next(i for i, step in enumerate(steps)
+                   if step['action'] == 'line_follow' and step.get('drive_direction') == 'forward')
+    camera = next(i for i, step in enumerate(steps) if i > forward and step['action'] == 'camera_detection')
+    reverse = next(i for i, step in enumerate(steps)
+                   if i > camera and step['action'] == 'line_follow' and step.get('drive_direction') == 'reverse')
+    steps[forward].update(finish_at_first_marker=False, service_intermediate_stations=True,
+                          auto_continue_station=True)
+    flow['station_steps'] = deepcopy(steps[forward+1:reverse])
+    steps[camera] = dict(action='final_capture', step_timeout_sec=300.)
+    steps[reverse]['reverse_skip_intermediate_markers'] = True
+
+
 def mode_config(document, mode='local', workflow='full', auto_start=None):
     if mode not in ('local', 'online') or workflow not in ('full', 'line', 'photo'):
         raise ValueError('mode requires local/online; workflow requires full/line/photo')
@@ -11,7 +25,8 @@ def mode_config(document, mode='local', workflow='full', auto_start=None):
     system, flow = config['system'], config['workflow']
     flow.update(task_mode=mode, task_profile=workflow,
                 remote_detection_cycles=mode == 'online' and workflow != 'line')
-    flow['name'] = 'robot_task_'+mode+'_'+workflow
+    flow['name'] = ('robot_task_station_cycle' if config.get('station_joint_postures')
+                    else 'robot_task_'+mode+'_'+workflow)
     if mode == 'online':
         system['auto_start'] = False
         config['tcp'].update(enabled=True, enable_status_monitor=True)
@@ -33,6 +48,13 @@ def mode_config(document, mode='local', workflow='full', auto_start=None):
     elif workflow == 'line':
         flow['steps'] = [s for s in flow['steps']
                          if s['action'] in ('wait_chassis_stopped', 'line_follow')]
+        for step in flow['steps']:
+            if step['action'] == 'line_follow':
+                step.update(skip_intermediate_markers=True, intermediate_stop_seconds=5.0)
+                if step.get('drive_direction') == 'forward':
+                    step['finish_at_first_marker'] = False
+    elif mode == 'local' and flow.get('local_station_inspection', False):
+        local_station_inspection(flow)
     if not flow['steps']:
         raise ValueError('Selected workflow contains no steps')
     return config

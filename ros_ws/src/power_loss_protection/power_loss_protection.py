@@ -15,6 +15,8 @@ import sys
 import time
 
 from modbus import ProtocolError, display_telemetry, read_registers, telemetry
+from local_config import resolve_local_config
+from dashboard import Dashboard
 
 HERE = Path(__file__).resolve().parent
 LOG = logging.getLogger("power_loss_protection")
@@ -22,34 +24,45 @@ LOG = logging.getLogger("power_loss_protection")
 
 class Decision:
     """Monotonic, latched decisions; errors interrupt consecutive confirmations."""
-    def __init__(self, started, confirm_count, loss_seconds):
-        self.last_good = started
+    def __init__(self, confirm_count, loss_seconds, confirm_seconds=0.):
+        self.last_good = None
         self.confirm_count, self.loss_seconds = confirm_count, loss_seconds
-        self.backups = 0
+        self.confirm_seconds = confirm_seconds
+        self.candidate = self.candidate_since = None
+        self.count = 0
         self.reason = None
 
-    def update(self, now, sample=None):
+    def update(self, now, sample=None, *, latch=True):
         if self.reason:
             return self.reason
-        # A late good frame must not erase an already-expired communication gap.
-        if now-self.last_good >= self.loss_seconds:
-            self.reason = "UPS communication unavailable"
-        elif sample is None:
-            self.backups = 0
-        else:
+        candidate = None
+        if sample is not None:
+            if sample["status"] & 0x10:
+                candidate = ("UPS fault state", sample["status"] & 0x1f)
+            elif sample["backup"]:
+                candidate = ("UPS BACKUP confirmed", 2)
+            elif not sample["main"]:
+                candidate = ("UPS output state unsafe", sample["status"] & 0x0f)
+            if self.last_good is not None and now-self.last_good >= self.loss_seconds:
+                self.candidate = None
             self.last_good = now
-            self.backups = self.backups+1 if sample["backup"] else 0
-            if self.backups >= self.confirm_count:
-                self.reason = "UPS BACKUP confirmed"
-            elif not sample["backup"] and not sample["main"]:
-                self.reason = "UPS output state unsafe"
-            elif sample["status"] & 0x10:
-                self.reason = "UPS fault state"
+        if candidate is None or candidate != self.candidate:
+            self.candidate = candidate
+            self.candidate_since = now if candidate else None
+            self.count = 0
+        if candidate is not None:
+            self.count += 1
+            required = self.confirm_count if sample["backup"] else 1
+            if self.count >= required and now-self.candidate_since >= self.confirm_seconds:
+                if latch:
+                    self.reason = candidate[0]
+                return candidate[0]
         return self.reason
 
 
 def load_config(path):
-    config = json.loads(Path(path).read_text())
+    config = resolve_local_config(json.loads(Path(path).read_text()), HERE)
+    config.setdefault("confirm_seconds", 3.0)
     if config["mode"] not in ("observe", "armed"):
         raise ValueError("mode must be observe or armed")
     if config.get("computer_power_source", "ups") not in ("external", "ups"):
@@ -64,14 +77,14 @@ def load_config(path):
                            ("confirm_count", 1, 20), ("ros_domain_id", 0, 232)):
         if type(config[key]) is not int or not low <= config[key] <= high:
             raise ValueError(f"Invalid {key}")
-    durations = ("poll_seconds", "io_timeout_seconds", "communication_loss_seconds",
+    durations = ("poll_seconds", "io_timeout_seconds", "communication_loss_seconds", "confirm_seconds",
                  "ros_stop_seconds", "process_stop_seconds", "os_shutdown_budget_seconds",
                  "reserve_seconds")
     for key in durations:
         if type(config[key]) not in (int, float) or not math.isfinite(config[key]) or config[key] <= 0:
             raise ValueError(f"{key} must be finite and positive")
-    detection = max(config["communication_loss_seconds"]+config["io_timeout_seconds"],
-                    config["confirm_count"]*(config["poll_seconds"]+config["io_timeout_seconds"]))
+    read_budget = config["poll_seconds"] + config["io_timeout_seconds"]
+    detection = max(config["confirm_count"]*read_budget, config["confirm_seconds"] + 2*read_budget)
     if config["communication_loss_seconds"] <= config["io_timeout_seconds"]:
         raise ValueError("Communication loss timeout must exceed one I/O timeout")
     if not re.fullmatch(r"[a-zA-Z0-9_.@-]+\.service", config["robot_service"]):
@@ -181,12 +194,13 @@ def shutdown(c, reason):
     raise RuntimeError("OS poweroff was not accepted")
 
 
-def monitor(c):
+def monitor(c, dashboard=None):
     if c["mode"] == "armed" and os.geteuid() != 0:
         raise PermissionError("Armed monitor requires system service/root")
+    if c["mode"] == "armed" and dashboard is None:
+        LOG.warning("PROTECTION ACTIVE: confirmed power loss or an unsafe UPS state will stop "
+                    "local ROS and power off THIS computer. Communication failures are retried.")
     if c["mode"] == "armed":
-        LOG.warning("PROTECTION ACTIVE: confirmed power loss, UPS unsafe state or sustained "
-                    "communication loss will stop local ROS and power off THIS computer")
         if c.get("computer_power_source", "ups") == "external":
             LOG.info("Computer has independent power; UPS backup runtime check is not applicable. "
                      "Set computer_power_source=ups when the computer is connected to UPS output.")
@@ -199,35 +213,76 @@ def monitor(c):
         try:
             latch = json.loads(Path(c["latch_file"]).read_text())
             boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-            if latch.get("boot_id") == boot_id:
+            if latch.get("reason") == "UPS communication unavailable":
+                Path(c["latch_file"]).unlink()
+                LOG.info("Cleared legacy communication-loss shutdown latch")
+            elif latch.get("boot_id") == boot_id and dashboard is None:
                 shutdown(c, "Shutdown committed earlier in this boot")
                 return
-            LOG.warning("Previous-boot shutdown latch retained; robot launch remains blocked")
+            else:
+                LOG.warning("Shutdown latch retained; managed robot launch remains blocked")
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError):
             LOG.exception("Unreadable latch retained; robot launch remains blocked")
-    decision = Decision(time.monotonic(), c["confirm_count"], c["communication_loss_seconds"])
+    def new_decision():
+        return Decision(c["confirm_count"], c["communication_loss_seconds"], c["confirm_seconds"])
+
+    decision = new_decision()
+    revision = 0
     previous = None
+    link_failed = False
     reported = False
+    shielded_reason = None
     while True:
         started = time.monotonic()
         sample = None
+        failure = None
+        if dashboard:
+            with dashboard.lock:
+                read_revision = dashboard.revision
         try:
             sample = read_sample(c)
+            if link_failed:
+                LOG.info("UPS communication restored")
+                link_failed = False
             summary = (sample["status"], sample["fault"])
             if summary != previous:
                 LOG.info("UPS %s", json.dumps(display_telemetry(sample)))
                 previous = summary
         except (OSError, ProtocolError) as error:
-            LOG.warning("UPS read failed: %s", error)
-        reason = decision.update(time.monotonic(), sample)
+            failure = str(error) or type(error).__name__
+            if not link_failed:
+                LOG.warning("UPS communication unavailable; retrying: %s", error)
+                link_failed = True
+        now = time.monotonic()
+        if dashboard:
+            with dashboard.lock:
+                if dashboard.revision != revision:
+                    revision = dashboard.revision
+                    decision = new_decision()
+                reason = decision.update(now, sample if read_revision == revision else None, latch=dashboard.armed)
+                dashboard.telemetry = display_telemetry(sample) if sample is not None else None
+                dashboard.last_sample = now if sample is not None else None
+                dashboard.error = failure
+                dashboard.reason = dashboard.condition_labels.get(decision.candidate[0]) if decision.candidate else None
+                dashboard.confirm_elapsed = (min(c["confirm_seconds"], now-decision.candidate_since)
+                                             if decision.candidate_since is not None else None)
+                dashboard.committed = bool(reason and dashboard.armed)
+                execute = dashboard.committed
+            if reason and not execute and reason != shielded_reason:
+                LOG.warning("CONFIRMED UPS STATE, SHUTDOWN SHIELDED: %s; status=%d; fault=%d",
+                            reason, sample["status"], sample["fault"])
+            shielded_reason = reason if not execute else None
+        else:
+            reason = decision.update(now, sample)
+            execute = bool(reason and not reported)
         if c["mode"] == "armed":
             if sample and sample["main"] and not reason:
                 atomic_json(c["ready_file"], dict(monotonic=time.monotonic(), main=True))
             else:
                 Path(c["ready_file"]).unlink(missing_ok=True)
-        if reason and not reported:
+        if execute:
             shutdown(c, reason)
             # Observe mode continues reading after recording the latched event.
             if c["mode"] == "armed":
@@ -251,6 +306,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["check", "probe", "monitor", "run", "can-start", "launch"])
     parser.add_argument("--config", default=str(HERE/"config.json"))
+    parser.add_argument("--dashboard", action="store_true", help="Serve the loopback dashboard with shutdown shielded")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     c = load_config(args.config)
@@ -275,7 +331,12 @@ def main():
     else:
         if args.command == "run" and c["mode"] != "armed":
             raise ValueError("Formal run requires mode=armed; use monitor with observe config for read-only monitoring")
-        monitor(c)
+        if args.dashboard:
+            dashboard = Dashboard(c)
+            with dashboard.serve():
+                monitor(c, dashboard)
+        else:
+            monitor(c)
     return 0
 
 

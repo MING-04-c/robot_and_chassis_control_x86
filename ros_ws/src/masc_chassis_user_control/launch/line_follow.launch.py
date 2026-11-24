@@ -21,6 +21,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from masc_chassis_user_control.route_paths import resolve_route_path
 
 
 def generate_launch_description():
@@ -33,12 +34,15 @@ def generate_launch_description():
         DeclareLaunchArgument('charging_mode', default_value='false'),
         DeclareLaunchArgument('charging_status_layout', default_value='byte_flags'),
         DeclareLaunchArgument('route_camera_stop', default_value='true'),
-        DeclareLaunchArgument('route_file', default_value='~/.ros/line_follow/last_route.json'),
+        DeclareLaunchArgument('route_file', default_value=str(resolve_route_path('routes/recordings/last_route.json'))),
+        DeclareLaunchArgument('station_log_file', default_value=str(resolve_route_path('routes/recordings/last_station_log.json'))),
         DeclareLaunchArgument('reverse_mode', default_value='recorded_route', choices=['recorded_route', 'camera']),
         DeclareLaunchArgument('reverse_steering_sign', default_value='-1.0',
                               description='倒车转向实车标定：-1翻转，+1保留标准映射；前进不受影响'),
         DeclareLaunchArgument('forward_speed', default_value='0.125',
             description='行驶速度绝对值，m/s；reverse输出负速度'),
+        DeclareLaunchArgument('reverse_speed', default_value='0.05',
+                             description='记录路线倒车速度上限，m/s'),
         DeclareLaunchArgument(
             'image_forward_direction', default_value='down',
             description='前方方向：down 向下（当前车身在上方），up 向上',
@@ -60,6 +64,8 @@ def generate_launch_description():
         DeclareLaunchArgument('exposure_params', default_value=os.path.join(
             control_share, 'config', 'adaptive_exposure.yaml')),
         DeclareLaunchArgument('enabled', default_value='true', description='识别到有效蓝线后循迹'),
+        DeclareLaunchArgument('cmd_vel_topic', default_value='/cmd_vel',
+                              description='循迹速度输出；工作流使用速度选择器时改为独立输入话题'),
         DeclareLaunchArgument('dry_run', default_value='false', description='仅输出到 /line_follow/cmd_vel'),
         DeclareLaunchArgument('start_camera', default_value='true', description='启动相机和识别节点'),
         # 与底盘循迹一起运行的画面开关：true 显示，false 关闭。
@@ -108,6 +114,7 @@ def generate_launch_description():
             parameters=[LaunchConfiguration('control_params'), {
                 'drive_direction': LaunchConfiguration('drive_direction'),
                 'route_file': LaunchConfiguration('route_file'),
+                'station_log_file': LaunchConfiguration('station_log_file'),
                 'route_visual_finish': ParameterValue(LaunchConfiguration('route_visual_finish'), value_type=bool),
                 'charging_mode': ParameterValue(LaunchConfiguration('charging_mode'), value_type=bool),
                 'charging_status_layout': LaunchConfiguration('charging_status_layout'),
@@ -115,6 +122,7 @@ def generate_launch_description():
                 'reverse_mode': LaunchConfiguration('reverse_mode'),
                 'reverse_steering_sign': ParameterValue(LaunchConfiguration('reverse_steering_sign'), value_type=float),
                 'forward_speed': ParameterValue(LaunchConfiguration('forward_speed'), value_type=float),
+                'reverse_max_speed': ParameterValue(LaunchConfiguration('reverse_speed'), value_type=float),
                 'image_forward_direction': LaunchConfiguration('image_forward_direction'),
                 'steering_sign': ParameterValue(LaunchConfiguration('steering_sign'), value_type=float),
                 'vehicle_reference_x_ratio': ParameterValue(
@@ -124,6 +132,7 @@ def generate_launch_description():
                 'show_window': ParameterValue(LaunchConfiguration('show_window'), value_type=bool),
                 'debug_preview_enabled': ParameterValue(LaunchConfiguration('show_window'), value_type=bool),
                 'enabled': ParameterValue(LaunchConfiguration('enabled'), value_type=bool),
+                'cmd_vel_topic': LaunchConfiguration('cmd_vel_topic'),
                 'require_bottom_connected': ParameterValue(
                     LaunchConfiguration('require_bottom_connected'), value_type=bool),
             }],
@@ -135,6 +144,7 @@ def generate_launch_description():
             parameters=[LaunchConfiguration('control_params'), {
                 'drive_direction': LaunchConfiguration('drive_direction'),
                 'route_file': LaunchConfiguration('route_file'),
+                'station_log_file': LaunchConfiguration('station_log_file'),
                 'route_visual_finish': ParameterValue(LaunchConfiguration('route_visual_finish'), value_type=bool),
                 'charging_mode': ParameterValue(LaunchConfiguration('charging_mode'), value_type=bool),
                 'charging_status_layout': LaunchConfiguration('charging_status_layout'),
@@ -154,6 +164,7 @@ def generate_launch_description():
                 'require_bottom_connected': ParameterValue(
                     LaunchConfiguration('require_bottom_connected'), value_type=bool),
                 'dry_run': True,
+                'reverse_max_speed': ParameterValue(LaunchConfiguration('reverse_speed'), value_type=float),
                 'cmd_vel_topic': '/line_follow/cmd_vel',
             }],
         ),

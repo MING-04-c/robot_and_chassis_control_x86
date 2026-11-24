@@ -91,6 +91,7 @@ class ControlConfig:
     forward_ignore_start_marker: bool = True
     reverse_ignore_start_marker: bool = True
     reverse_return_to_start: bool = False
+    reverse_skip_intermediate_markers: bool = False
     reverse_start_marker_max_travel: float = 0.01
     stop_marker_departure_hold_distance: float = 0.25
     stop_marker_target_ratio: float = 0.5
@@ -153,7 +154,8 @@ class ControlConfig:
                 raise ValueError(f'{name} must be between 0 and 1')
         if not all(isinstance(value, bool) for value in (self.stop_marker_enabled,
                 self.forward_ignore_start_marker, self.reverse_ignore_start_marker,
-                self.reverse_return_to_start, self.stop_marker_direct_approach)):
+                self.reverse_return_to_start, self.reverse_skip_intermediate_markers,
+                self.stop_marker_direct_approach)):
             raise ValueError('stop marker enable/start marker policy must be boolean')
         if not all(isinstance(value, bool) for value in (
                 self.start_alignment_enabled, self.start_alignment_reverse_correction)):

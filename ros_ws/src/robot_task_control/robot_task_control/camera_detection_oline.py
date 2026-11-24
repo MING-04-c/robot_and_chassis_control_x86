@@ -9,6 +9,7 @@ from std_srvs.srv import Trigger
 from masc_chassis_msgs.msg import BmsStatus, CommStatus
 
 from robot_task_control.camera_detection_task import CameraDetectionTask
+from robot_task_control.station_cycle import STATION_ROLES
 
 
 class CameraDetectionOline(CameraDetectionTask):
@@ -28,7 +29,7 @@ class CameraDetectionOline(CameraDetectionTask):
         self.battery_percent = None
         self.low_battery_return_pending = False
         self.return_reason = ''
-        self.station_role = 'terminal'
+        self.station_role = 'standard'
         self.station_return_enabled = bool(self.declare_parameter('station_return_enabled', False).value)
         self.create_subscription(BmsStatus, '/masc_chassis/bms_status',
                                  lambda msg: self.cache_power('bms', msg), 10)
@@ -36,9 +37,9 @@ class CameraDetectionOline(CameraDetectionTask):
                                  lambda msg: self.cache_power('comm', msg), 10)
         self.create_service(Trigger, '~/detect', self.detect_request)
         self.create_service(Trigger, '~/go_home', self.go_home_request)
-        self.create_service(Trigger, '~/return_station', self.return_station_request)
-        self.create_service(Trigger, '~/start_mid_photo', self.start_mid_photo)
-        self.create_service(Trigger, '~/start_auto_terminal', self.start_auto_terminal)
+        for role in STATION_ROLES:
+            self.create_service(Trigger, '~/start_'+role,
+                                lambda req, response, station=role: self.start_role(station, req, response))
         self.create_subscription(String, '/industrial_pc/capture_saved', self.on_capture_saved, 10)
 
     def reset_cycle(self, requested):
@@ -63,7 +64,7 @@ class CameraDetectionOline(CameraDetectionTask):
 
     def start_request(self, request, response):
         if self.phase in ('IDLE', 'DONE'):
-            self.station_role = 'terminal'
+            self.station_role = 'standard'
         if self.phase == 'DONE':
             self.reset_cycle(False)
             self.root_run_id = self.run_id
@@ -78,35 +79,19 @@ class CameraDetectionOline(CameraDetectionTask):
         if not self.station_return_enabled or self.phase not in ('IDLE', 'DONE'):
             response.success, response.message = False, '上一站相机任务尚未结束'
             return response
+        root, completed = self.root_run_id, self.completed_cycles
         response = self.start_request(request, response)
         if response.success:
             self.station_role = role
-            self.detection_requested = role == 'auto_terminal'
-        return response
-
-    def start_mid_photo(self, request, response):
-        return self.start_role('mid_photo', request, response)
-
-    def start_auto_terminal(self, request, response):
-        return self.start_role('auto_terminal', request, response)
-
-    def return_station_request(self, request, response):
-        del request
-        self.update_battery()
-        if (not self.station_return_enabled or self.station_role != 'terminal'
-                or self.low_battery_return_pending
-                or self.phase not in ('WAIT_DETECT', 'WAIT_NEXT') or not self.ready()):
-            response.success, response.message = False, '仅在线完整任务的终点拍照原位等待时可返回中途站'
-            return response
-        self.home_requested = True
-        self.return_reason = 'return_station'
-        self.transition('DONE', '请求收臂后倒车到最近的中途横线拍照站')
-        response.success, response.message = True, '已受理返回中途拍照站；先收臂，再倒车'
+            self.detection_requested = role == 'terminal_photo'
+            if role != 'middle_detect':
+                self.root_run_id, self.completed_cycles = root, completed
+            self.publish_oline_status()
         return response
 
     def detect_request(self, request, response):
         del request
-        if self.phase not in ('WAIT_DETECT', 'WAIT_NEXT'):
+        if getattr(self, 'station_role', 'standard') == 'middle_wait' or self.phase not in ('WAIT_DETECT', 'WAIT_NEXT'):
             response.success, response.message = False, '当前阶段不能开始检测：'+self.phase
             return response
         self.update_battery()
@@ -138,6 +123,9 @@ class CameraDetectionOline(CameraDetectionTask):
     def begin_capture(self):
         # Arriving at the photo pose starts a session, not a capture. Every detect
         # command, including the first one, obtains a fresh capture identity.
+        if getattr(self, 'station_role', 'standard') == 'middle_wait':
+            self.transition('WAIT_NEXT', '已回到本轮中间站，机械臂保持行车位，等待返回充电或中止')
+            return
         if not self.detection_requested:
             self.transition('WAIT_DETECT', '已到拍照位；等待 detect 开始拍照传输，或 go_home 返回')
             return
@@ -202,10 +190,10 @@ class CameraDetectionOline(CameraDetectionTask):
                    for name in ('hk.jpg', 'rgb.png', 'depth.png')):
                 raise ValueError('麒麟保存的三图哈希与本机采集不一致')
             self.snapshot['host_saved'] = True
-            if getattr(self, 'station_role', 'terminal') == 'mid_photo':
+            if getattr(self, 'station_role', 'standard') == 'terminal_photo':
                 self.home_requested = True
-                self.return_reason = 'next_station'
-                self.transition('DONE', '中途站三图已确认保存；收臂后前进至终点自动拍照')
+                self.return_reason = 'terminal_photo_saved'
+                self.transition('DONE', '终点三图已确认保存；收臂后倒车返回本轮中间站')
                 return
             self.transition('WAIT_RESULT' if self.detection_requested else 'WAIT_DETECT',
                             '麒麟已确认三图保存；等待本批坐标' if self.detection_requested
@@ -246,9 +234,11 @@ class CameraDetectionOline(CameraDetectionTask):
         self.publish_oline_status()
 
     def transition(self, phase, detail):
-        if phase == 'DONE' and getattr(self, 'station_role', 'terminal') == 'auto_terminal' and not self.home_requested:
+        if phase == 'DONE' and getattr(self, 'station_role', 'standard') == 'middle_detect' and not self.home_requested:
             self.home_requested = True
             self.return_reason = 'detection_complete'
+            self.completed_cycles += 1
+            detail = '中间站已测厚并回拍照原位；收臂后前进至终点'
         # A detector batch finishing must never publish session DONE; only the
         # explicit host home command or latched low-power return releases it.
         if phase == 'DONE' and not self.home_requested:
@@ -271,7 +261,7 @@ class CameraDetectionOline(CameraDetectionTask):
             'return_reason': self.return_reason,
             'station_role': self.station_role,
             'station_return_enabled': self.station_return_enabled,
-            'return_station_available': self.station_return_enabled and self.station_role == 'terminal' and self.phase in ('WAIT_DETECT', 'WAIT_NEXT'),
+            'return_station_available': False,
             'detect_state': self.detect.get('state'),
             'capture_manifest_sha256': (self.snapshot or {}).get('capture_manifest_sha256'),
             'capture_saved_by_host': (self.snapshot or {}).get('host_saved', False),

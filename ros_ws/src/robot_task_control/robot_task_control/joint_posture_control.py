@@ -413,10 +413,9 @@ def service_main():
     node = JointPostureControl('arm_joint_postures')
     signal.signal(signal.SIGINT, lambda *_: setattr(node, 'abort_reason', '收到退出信号'))
     signal.signal(signal.SIGTERM, lambda *_: setattr(node, 'abort_reason', '收到退出信号'))
-    node.create_service(Trigger, '~/travel', lambda req, response: node.request_posture('travel', response))
-    node.create_service(Trigger, '~/detection_ready', lambda req, response: node.request_posture('detection_ready', response))
-    if 'detection_ready_2' in node.postures:
-        node.create_service(Trigger, '~/detection_ready_2', lambda req, response: node.request_posture('detection_ready_2', response))
+    for name in node.postures:
+        node.create_service(Trigger, '~/'+name,
+                            lambda req, response, posture=name: node.request_posture(posture, response))
     node.create_service(Trigger, '~/cancel', node.stop_request)
     node.write('IDLE')
     try:

@@ -43,6 +43,8 @@ try:
     cameras = [params for name, params in seen if name == 'camera_node']
     assert len(controllers) == 1 and controllers[0]['show_window'] is True, seen
     assert controllers[0]['enabled'] is False, seen
+    assert controllers[0]['route_file'] == str(
+        source.parents[3]/'routes/recordings/last_route.json'), seen
     assert len([p for name, p in seen if name == 'line_exposure_controller']) == 1, seen
     assert len(trackers) == 1 and trackers[0]['show_window'] is False, seen
     assert len(cameras) == 1 and cameras[0]['video_device'].endswith(

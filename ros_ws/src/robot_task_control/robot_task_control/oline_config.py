@@ -5,13 +5,15 @@ import yaml
 
 from robot_task_control.task_config import load_task_config
 from robot_task_control.task_modes import mode_config
+from robot_task_control.station_cycle import station_cycle_config
 
 
 def load_oline_config(path):
     path = Path(path).expanduser().resolve(strict=True)
     values = yaml.safe_load(path.read_text())
     required = {'base_config_file', 'receiver_ip', 'hk_bind_ip'}
-    if not isinstance(values, dict) or not required <= set(values) or set(values)-required-{'station_return_enabled'}:
+    if not isinstance(values, dict) or not required <= set(values) or set(values)-required-{
+            'station_return_enabled', 'station_poses'}:
         raise ValueError('oline config requires base_config_file, receiver_ip, hk_bind_ip')
     if type(values.get('station_return_enabled', False)) is not bool:
         raise ValueError('station_return_enabled must be boolean')
@@ -28,7 +30,6 @@ def load_oline_config(path):
     config['capture'].update(local_only=False, receiver_ip=values['receiver_ip'], hk_bind_ip=values['hk_bind_ip'])
     if values.get('station_return_enabled'):
         config['camera_detection_task']['ros__parameters']['station_return_enabled'] = True
-        for step in config['workflow']['steps']:
-            if step['action'] == 'line_follow' and step.get('drive_direction') == 'forward':
-                step.update(finish_at_first_marker=False, skip_intermediate_markers=True)
+        config['workflow']['name'] = 'robot_task_station_cycle'
+        station_cycle_config(config, values.get('station_poses'))
     return config

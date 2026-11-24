@@ -3,14 +3,11 @@
   "DEMO_XYZ_1200mm.json": "94e9134498b7f4063fdb234cd26f62b14d1ab31dc1cd90fa20155b17f3cdba53",
   "DEMO_XYZ_800mm.json": "04f85b690b884f9f794e530324dc20ba4f0b144e0063f9edcec6e29c1385857d",
   "HOLD_result.json": "f88f62e20329bc34d20e2c0157634b209a463f9b590688937273b45254bf5b1f",
-  "OLINE\u6d41\u7a0b\u4e0e\u534f\u8bae.md": "0ac7c6f16e4b53406a885f1e8662a525e10d99dfb5b7bc0d67fc2c2f7b34f225",
-  "QUICKSTART.md": "a86b34d136e8bac48a1a3eee300863994c7974182dafbc7206dbaa198b526e33",
-  "README.md": "062cff1984ebb69c9337190210600d90f8d8167280251a8f98930ffc94c14bcf",
-  "TCP\u901a\u8baf\u534f\u8bae_\u9e92\u9e9f\u5de5\u63a7\u673a.md": "a45183db1de27afdf8ec400a179c44090641f1612da7c0bd77c0b9792fff68f9",
+  "TCP\u901a\u8baf\u534f\u8bae_\u9e92\u9e9f\u5de5\u63a7\u673a.md": "b94e9b99859ccb8235bb0cbf1dac0fb645b9c7e82fd3149135108af9d3db0283",
   "capture_storage.py": "76651f7097133f7c891ddb2251a21bc72c616a79fe97da2e77fad3d6fd5899b9",
   "capture_transfer.py": "250382a1e22c15e52c30a8ab8c1f0cc6bacfbbddbe16d8297ebddb0bc754fee5",
   "config.json": "541b16f15933a2107c296cc3f5b46e70c8712de5ad3f56175b6f075caabd09f0",
-  "control_page.html": "6adb2d850ad962d61b1ae3c1202e3acb7eb618a0c85d0ba833e86b871797ee8b",
+  "control_page.html": "7bd7f5344a13244b52037d72924233d1832f8f01cfa8d8e63bdabc9d20aa5b9f",
   "control_page.py": "58ee6f91047f2fb34f699a4e188c7d5a01a8413af8ae22acadece4cefe9c1038",
   "industrial_pc_client.py": "5ec749b3f4f33f4d19cee24cdd8821e8a2b7519b3d1c4d9afe1fb119d041d903",
   "industrial_pc_heartbeat.py": "ed74204927dd4d936935553f337dfae6e465f85c373cd3e6b6ec62cb9e178d45",
@@ -23,5 +20,8 @@
   "send_points.py": "e1b7cb40ce12ad0a499dedc7e3b5723f7f397b3c486a0bff51d4be0b24b98090",
   "start_capture.py": "8ec58275f31344e40e7d60eb114f9071e03457a72783bde58a92ca19885ea418",
   "start_control_page.sh": "04d08421570e96dd190685070a3f3a2c33f4af1078ad234c1ade0d491e70ee4b",
-  "start_task.py": "35548cfa8ffe23124beb2c2a6e9a612f96b4059382decda35f1ecd32be95834d"
+  "start_task.py": "35548cfa8ffe23124beb2c2a6e9a612f96b4059382decda35f1ecd32be95834d",
+  "\u9e92\u9e9f\u5728\u7ebf\u6d41\u7a0b\u4e0e\u534f\u8bae.md": "bdd8c664dc78e98db826e430687e190d7af5c521724712f53e98f581dbf9db5c",
+  "\u9e92\u9e9f\u63a7\u5236\u9875\u5feb\u901f\u542f\u52a8.md": "e7199e1055c649e4d2fb15c939928602d6d10ceee408c25a72364ad58ec77171",
+  "\u9e92\u9e9f\u901a\u4fe1\u5de5\u5177\u8bf4\u660e.md": "550f7ebc04e8495ef70ee93fc48d4afa10e893803bd7b9e70cd3c7d09a16783d"
 }

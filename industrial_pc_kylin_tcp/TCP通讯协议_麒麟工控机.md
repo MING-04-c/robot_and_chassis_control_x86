@@ -1,4 +1,4 @@
-> 历史/兼容协议底稿：旧 launch、点位、力阈值和 IP 不代表现行配置。当前操作以同目录 [OLINE流程与协议](OLINE流程与协议.md) 和 [工具说明](README.md) 为准。
+> 历史/兼容协议底稿：旧 launch、点位、力阈值和 IP 不代表现行配置。当前操作以同目录 [OLINE流程与协议](麒麟在线流程与协议.md) 和 [工具说明](麒麟通信工具说明.md) 为准。
 
 # 树莓派与麒麟工控机TCP协议
 
@@ -6,13 +6,7 @@
 
 ## 启动
 
-> 本节两条 Pi launch 是历史协议背景，对应文件已从当前源码移除，不能执行。现行机器人入口为 `robot_task.launch.py` 或兼容入口 `robot_task_oline.launch.py`；麒麟入口为 `./start_control_page.sh`。当前步骤见同目录 QUICKSTART。
-
-Pi仅相机：`ros2 launch robot_task_control camera_capture_remote.launch.py`。
-Pi完整任务：`ros2 launch robot_task_control line_follow_arm_test.launch.py remote_control:=true`。
-二者只运行一种，已包含9010通讯；9002由拍照流程按需开启。
-
-现行麒麟端运行 `./start_control_page.sh`，页面进程同时承担监听、收图、状态和控制；只做历史协议调试时仍可分别使用命令行工具。更多命令见工具包QUICKSTART.md。
+机器人端运行 `ros2 launch robot_task_control robot_task_oline.launch.py`，麒麟端运行 `./start_control_page.sh`。完整步骤见 [快速启动](麒麟控制页快速启动.md)。整机任务自带 9010 通讯，9002 由采图接收流程使用。
 
 ## 9010：命令、检测结果、状态
 
@@ -153,7 +147,7 @@ ros2 launch eli_cs_robot_serial industrial_pc.launch.py charging_status_layout:=
 
 树莓派监视器集成于9010 TCP桥，额外提供两个只读ROS话题：`/robot_status/normal`和`/robot_status/abnormal`（0.5秒刷新、各保留最新一条）。不创建第二个CAN连接，不触发运动或自动清除报警。
 
-联合任务`line_follow_arm_test.launch.py`默认加载状态桥，仍按原`auto_start`设置运行。其他任务已有桥时直接使用；单独需要监视时执行`ros2 launch eli_cs_robot_serial industrial_pc.launch.py`，但不要同时启动两个占用9010端口的桥。联合任务可用`enable_status_monitor:=false`关闭默认状态桥；`remote_control:=true`仍会加载桥以接收主机命令。
+现行联合任务默认随主配置加载 TCP 桥。如只需要单独监视，执行 `ros2 launch eli_cs_robot_serial industrial_pc.launch.py`。同一端口只运行一个桥。联合任务的 `tcp.enable_status_monitor` 在任务 YAML 中设置；在线模式会为远端状态查询启用监视。
 
 麒麟替换新版工具包，执行：
 

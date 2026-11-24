@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.16)
 project(masc_chassis_user_control)
 
 find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_python REQUIRED)
+ament_python_install_package(${PROJECT_NAME})
 
 install(PROGRAMS scripts/line_follow_node.py scripts/line_exposure_node.py scripts/tow_mode_node.py scripts/keyboard_teleop_node.py
   DESTINATION lib/${PROJECT_NAME})

@@ -29,7 +29,7 @@ class FinalCaptureTest(unittest.TestCase):
     def test_line_robot_capture_is_local_only_on_desktop(self):
         config = capture.load_config(CONFIG)
         self.assertTrue(config['local_only'])
-        self.assertEqual(config['output_dir'], '/home/robot/Desktop/line_robot_camer_detect_test')
+        self.assertEqual(config['output_dir'], '~/Desktop/line_robot_camer_detect_test')
 
     def test_warmup_and_consecutive_stability_reject_moving_frames(self):
         config = capture.load_config(CONFIG)

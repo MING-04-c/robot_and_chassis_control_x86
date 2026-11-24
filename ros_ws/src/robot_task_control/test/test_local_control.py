@@ -424,6 +424,12 @@ class LocalControlTest(unittest.TestCase):
         self.assertEqual(len(captures), 1)
 
     def test_automatic_line_round_trip_switches_direction_and_checkpoints(self):
+        self.exercise_line_round_trip()
+
+    def test_recording_automatically_continues_saves_standard_and_returns(self):
+        self.exercise_line_round_trip(automatic_recording=True)
+
+    def exercise_line_round_trip(self, automatic_recording=False):
         from rcl_interfaces.msg import SetParametersResult
         follower = Node('line_follow_controller')
         follower.declare_parameter('drive_direction', 'forward')
@@ -436,6 +442,7 @@ class LocalControlTest(unittest.TestCase):
         self.controller.use_velocity_mux = True
         self.controller.stop_pid_before_follow = False
         flags = dict(enabled=False, direction='forward', started=0., forward_resumed=False, reverse_resumed=False)
+        station_times, resume_times = {}, {}
         events = []
         publisher = follower.create_publisher(String, '/line_follow/status', 10)
         def configure(parameters):
@@ -458,11 +465,20 @@ class LocalControlTest(unittest.TestCase):
             events.append('save')
             response.success = True
             response.message = json.dumps({'snapshot_file': str(Path(self.temp.name)/'snapshot.json')})
+            if automatic_recording:
+                Path(self.temp.name, 'snapshot.json').write_text(json.dumps(dict(
+                    version=1, valid=True, finished=True, frame_id='odom', child_frame_id='base_link',
+                    points=[[i*.02, 0., 0.] for i in range(11)], station_events=[
+                        dict(id=1, kind='intermediate', action='arrived'),
+                        dict(id=1, kind='intermediate', action='resumed'),
+                        dict(id=2, kind='final', action='arrived')])) )
             return response
         def feedback():
             state = 'disabled'
             if flags['enabled']:
                 done = time.monotonic()-flags['started'] > .25
+                if done:
+                    station_times.setdefault(flags['direction'], time.monotonic())
                 resumed = flags[flags['direction']+'_resumed']
                 state = ('stop_marker_final' if flags['direction'] == 'forward' else 'reverse_route_complete') if done and resumed else 'stop_marker_intermediate' if done else 'tracking'
             publisher.publish(String(data=json.dumps(dict(state=state))))
@@ -470,6 +486,7 @@ class LocalControlTest(unittest.TestCase):
         follower.create_service(Trigger, '/line_follow_controller/save_route', save)
         from std_msgs.msg import Empty
         def resume(message):
+            resume_times.setdefault(flags['direction'], time.monotonic())
             flags[flags['direction']+'_resumed'] = True
         follower.create_subscription(Empty, '/line_follow/resume', resume, 10)
         resume_pub = self.node.create_publisher(Empty, '/line_follow/resume', 10)
@@ -483,18 +500,33 @@ class LocalControlTest(unittest.TestCase):
             dict(action='line_follow', drive_direction='reverse', until_untrusted=True, require_final_marker=True,
                  skip_intermediate_markers=True, return_to_start=True),
             dict(action='wait_chassis_stopped', stable_seconds=.1)]
+        if automatic_recording:
+            from robot_task_control.route_recording import recording_recipe
+            config = Path(__file__).resolve().parents[1]/'config/recording/route_recording.yaml'
+            _, recipe = recording_recipe(config)
+            self.controller.original_steps = recipe['workflow']['steps']
+            self.controller.workflow['lock_chassis_between_steps'] = True
+            self.controller.standard_output = str(Path(self.temp.name)/'standards/standard_route.json')
         self.controller.on_start_request(Trigger.Request(), Trigger.Response())
-        self.wait_for(lambda: self.controller.follow_status == 'stop_marker_intermediate', 3.)
-        self.pump(.3)
-        self.assertEqual(self.controller.step_index, 0, 'forward intermediate station did not wait')
-        self.assertFalse(flags['forward_resumed'])
-        self.assertNotIn('save', events)
-        resume_pub.publish(Empty())
-        self.wait_for(lambda: not self.controller.active, 8.)
+        if not automatic_recording:
+            self.wait_for(lambda: self.controller.follow_status == 'stop_marker_intermediate', 3.)
+            self.pump(.3)
+            self.assertEqual(self.controller.step_index, 0, 'forward intermediate station did not wait')
+            self.assertFalse(flags['forward_resumed'])
+            self.assertNotIn('save', events)
+            resume_pub.publish(Empty())
+        self.wait_for(lambda: not self.controller.active, 28. if automatic_recording else 8.)
         self.assertFalse(self.controller.failed, self.controller.last_failure)
         self.assertEqual([event for event in events if event != 'disable' and event != 'enable'], ['forward', 'save', 'reverse'])
         self.assertFalse(flags['enabled'])
         self.assertTrue(self.controller.route_checkpoint_file.endswith('snapshot.json'))
+        if automatic_recording:
+            self.assertTrue(flags['forward_resumed'] and flags['reverse_resumed'])
+            for direction in ('forward', 'reverse'):
+                self.assertGreaterEqual(resume_times[direction]-station_times[direction], 5.)
+            saved = json.loads(Path(self.controller.standard_output).read_text())
+            self.assertTrue(saved['standard_route']['quality']['accepted'])
+            self.assertEqual(len(saved['station_events']), 3)
 
     def test_recorded_route_completion_finishes_follow_step(self):
         mux = VelocityMux()

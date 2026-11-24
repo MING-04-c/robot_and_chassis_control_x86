@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
 from line_follow_node import LineFollowNode
 from recorded_route import RouteConfig, StandardRouteFollower, ReverseRouteFollower
 from line_follow_control import ControlConfig
+from stop_marker import StopMarkerGate
 
 
 def context():
@@ -27,9 +28,35 @@ def context():
         return_tracker=reverse, return_fault=None,
         latest_odom=dict(pose=(.8, 0., 0.), v=0., vy=0., w=0.),
         config=SimpleNamespace(drive_direction='reverse'),
-        marker_gate=SimpleNamespace(arrived=True, latched_kind='intermediate'),
+        marker_gate=SimpleNamespace(arrived=True, latched_kind='intermediate',
+                                    complete_start_alignment=Mock()),
         standard_finish=object(), standard_navigator=object(), standard_fault='old-fault',
         standard_visual_loss=object())
+
+
+def test_resume_service_waits_for_fresh_inputs_and_visible_station():
+    gate = StopMarkerGate()
+    gate.arrived, gate.latched_kind = True, 'intermediate'
+    gate.marker = dict(kind='intermediate', y=200.)
+    node = SimpleNamespace(enabled=True, config=replace(ControlConfig(), stop_marker_enabled=True),
+        marker_gate=gate, blocked_reason=Mock(return_value='camera_timeout'),
+        recorder=None, steering_guard=Mock(), get_logger=Mock())
+    node.resume_station = lambda: LineFollowNode.resume_station(node)
+
+    response = LineFollowNode.on_resume_station(node, None, Trigger.Response())
+    assert not response.success and response.message == 'camera_timeout'
+    assert gate.arrived
+    node.blocked_reason.return_value = None
+    gate.missing = True
+    response = LineFollowNode.on_resume_station(node, None, Trigger.Response())
+    assert not response.success and response.message == '中途横线暂未重新识别'
+    assert gate.arrived
+
+    gate.missing = False
+    response = LineFollowNode.on_resume_station(node, None, Trigger.Response())
+    assert response.success
+    assert not gate.arrived
+    node.steering_guard.reset.assert_called_once_with()
 
 
 def test_forward_resume_preserves_world_route_and_sets_midpoint_progress():
@@ -80,6 +107,39 @@ def test_reverse_to_middle_requires_confirmed_final_station():
     assert not LineFollowNode.prepare_station_segment(node, 'station', Trigger.Response()).success
     node.config.drive_direction, node.marker_gate.latched_kind = 'forward', 'final'
     assert LineFollowNode.prepare_station_segment(node, 'station', Trigger.Response()).success
+
+
+def test_middle_to_terminal_and_back_keeps_the_confirmed_outbound_position():
+    node = context()
+    node.config.drive_direction = 'forward'
+    node.standard_fault = None
+    tracker = node.standard_follower.tracker
+    tracker.progress = .8
+    assert LineFollowNode.prepare_station_segment(node, 'forward', Trigger.Response()).success
+    assert node.saved_middle == (.8, (.8, 0.))
+    assert node.standard_follower.tracker is tracker
+
+    node.marker_gate.latched_kind = 'final'
+    node.latest_odom['pose'] = (2., 0., 0.)
+    assert LineFollowNode.prepare_station_segment(node, 'return_saved', Trigger.Response()).success
+    assert node.station_segment_pending == 'return_saved'
+    assert LineFollowNode.saved_middle_error(node) == pytest.approx(0.)
+
+
+def test_early_home_reverses_from_middle_without_reanchoring_the_full_route():
+    node = context()
+    node.config.drive_direction = 'forward'
+    node.standard_fault = None
+    node.standard_follower.tracker.progress = .8
+    route = dict(points=[[i*.1, 0., 0.] for i in range(21)])
+    node.standard_document = route
+    node.route_config = RouteConfig()
+    node.reverse_route_lookahead = .26
+    node.reverse_route_max_curvature = 5.
+    node.load_return_route = Mock()
+    assert LineFollowNode.prepare_station_segment(node, 'home', Trigger.Response()).success
+    assert node.return_tracker.at(node.return_tracker.progress) == pytest.approx((.8, 0.))
+    assert node.return_tracker.points[-1] == pytest.approx((0., 0.))
 
 
 @pytest.mark.parametrize('segment', ['forward', 'home'])

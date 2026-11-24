@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=UPS Monitor
+Name[zh_CN]=UPS 电源监控
+Comment=Open the local UPS dashboard
+Exec=xdg-open http://127.0.0.1:8765/
+Icon=battery
+Terminal=false
+Categories=System;Monitor;

@@ -877,6 +877,37 @@ class ChargingDockTests(unittest.TestCase):
         self.assertEqual(dock.command((0., 0., 0.), self.feedback(), 2, 31.,
                          config, True, True, 0.)[3], 'charging_dock_charge_not_detected')
 
+    def test_near_dock_line_loss_creep_has_distance_and_time_limits(self):
+        from charging_dock import ChargingDock
+        config = ControlConfig()
+        for x, now in ((-.021, 1.4), (0., 3.21)):
+            with self.subTest(x=x, now=now):
+                dock = ChargingDock(RouteConfig())
+                for frame in range(12):
+                    result = dock.command((0., 0., 0.), self.feedback(.08, math.radians(.6)),
+                                          frame, frame*.1, config, True, False, .05)
+                self.assertLess(result[0], 0.)
+                self.assertEqual(dock.command((0., 0., 0.), None, 12, 1.2, config,
+                    False, False, .05, allow_line_loss_creep=True),
+                    (-.012, 0., 0., 'reverse_visual_finish_tracking'))
+                self.assertEqual(dock.command((x, 0., 0.), None, 13, now, config,
+                    True, False, .05, allow_line_loss_creep=True),
+                    (0., 0., 0., 'charging_dock_line_loss_creep_limit'))
+
+    def test_dock_line_loss_creep_requires_recent_alignment_and_permission(self):
+        from charging_dock import ChargingDock
+        config = ControlConfig()
+        for now, allowed, marker_arrived in ((1.2, False, False), (1.7, True, False),
+                                              (1.2, True, True)):
+            with self.subTest(now=now, allowed=allowed, marker_arrived=marker_arrived):
+                dock = ChargingDock(RouteConfig())
+                for frame in range(12):
+                    dock.command((0., 0., 0.), self.feedback(), frame, frame*.1,
+                                 config, True, False, .05)
+                self.assertEqual(dock.command((0., 0., 0.), None, 12, now, config,
+                    False, marker_arrived, .05, allow_line_loss_creep=allowed),
+                    (0., 0., 0., 'charging_dock_line_unavailable'))
+
 
 class RecordedRouteTests(unittest.TestCase):
     def test_alignment_sequencer_hysteresis_stops_boundary_chatter(self):
@@ -2067,6 +2098,28 @@ class ControlTests(unittest.TestCase):
         cv2.line(mask, (250, 445), (390, 445), 255, 16)
         markers = detect_stop_markers(mask, [(320, y) for y in range(24, 445, 6)], config)
         self.assertEqual(markers[0]['kind'], 'unknown')
+
+    def test_split_stop_bar_requires_two_collinear_arms(self):
+        config = ControlConfig(forward_ignore_start_marker=False)
+        points = [(320, y) for y in range(24, 460, 6) if not 217 < y < 265]
+        for right_x, right_y, expected in ((345, 240, True), (345, 260, False),
+                                           (400, 240, False), (None, 240, False)):
+            with self.subTest(right_x=right_x, right_y=right_y):
+                mask = np.zeros((480, 640), np.uint8)
+                cv2.line(mask, (320, 20), (320, 209), 255, 12)
+                cv2.line(mask, (320, 270), (320, 460), 255, 12)
+                cv2.rectangle(mask, (150, 232), (296, 248), 255, -1)
+                if right_x is not None:
+                    cv2.rectangle(mask, (right_x, right_y-8), (490, right_y+8), 255, -1)
+                diagnostics = {}
+                markers = detect_stop_markers(mask, points, config, diagnostics=diagnostics, tracked_y=245.)
+                self.assertEqual(bool(markers), expected)
+                if expected:
+                    self.assertGreater(diagnostics['joined_segments'], 0)
+                    self.assertEqual(markers[0]['kind'], 'intermediate')
+                    self.assertAlmostEqual(markers[0]['y'], 240, delta=2)
+                    self.assertEqual(detect_stop_markers(mask, points, config), [])
+                    self.assertEqual(detect_stop_markers(mask, points, config, tracked_y=315.), [])
 
     def test_marker_rotation_multiple_stations_and_overshoot_hold(self):
         config = ControlConfig(forward_ignore_start_marker=False)

@@ -9,13 +9,11 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT/'ros_ws/docs'
+TCP_DOCS = DOCS/'components/tcp'
 
 
 def test_current_guide_local_links_exist():
-    current = [ROOT/'README.md', DOCS/'README.md', DOCS/'CODE_MAP_CN.md',
-               DOCS/'archive/README.md', DOCS/'tasks/ROBOT_TASK_GUIDE.md',
-               DOCS/'tasks/PAINT_DETECTION.md', DOCS/'simulation/PATH_PREVIEW.md',
-               *sorted((DOCS/'tcp').glob('*.md'))]
+    current = [ROOT/'README.md', *sorted(DOCS.rglob('*.md'))]
     missing = []
     for document in current:
         assert document.is_file(), document
@@ -41,9 +39,9 @@ def test_export_uses_central_docs_not_source_redirects(tmp_path, monkeypatch):
     for name in ('industrial_pc_protocol.py', 'industrial_pc_client.py',
                  'industrial_pc_hk_receiver.py', 'industrial_pc_heartbeat.py'):
         sources[device/'src'/name] = '# fixture'
-    names = ('README.md', 'QUICKSTART.md', 'TCP通讯协议_麒麟工控机.md', 'OLINE流程与协议.md')
+    names = ('麒麟通信工具说明.md', '麒麟控制页快速启动.md', 'TCP通讯协议_麒麟工控机.md', '麒麟在线流程与协议.md')
     for name in names:
-        sources[tmp_path/'ros_ws/docs/tcp'/name] = (DOCS/'tcp'/name).read_text()
+        sources[tmp_path/TCP_DOCS.relative_to(ROOT)/name] = (TCP_DOCS/name).read_text()
     for path, text in sources.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
@@ -53,7 +51,7 @@ def test_export_uses_central_docs_not_source_redirects(tmp_path, monkeypatch):
     module.main()
     assert json.loads((output/'config.json').read_text())['robot_host'] == 'site-specific'
     for name in names:
-        assert (output/name).read_bytes() == (DOCS/'tcp'/name).read_bytes()
+        assert (output/name).read_bytes() == (TCP_DOCS/name).read_bytes()
         for target in re.findall(r'\]\(([^)]+)\)', (output/name).read_text()):
             if not re.match(r'^[a-z]+:', target) and not target.startswith('#'):
                 assert (output/target.split('#', 1)[0]).exists(), (name, target)
@@ -63,7 +61,7 @@ def test_export_uses_central_docs_not_source_redirects(tmp_path, monkeypatch):
     with zipfile.ZipFile(tmp_path/'industrial_pc_kylin_tcp.zip') as archive:
         assert archive.testzip() is None
         for name in names:
-            assert archive.read('industrial_pc_kylin_tcp/'+name) == (DOCS/'tcp'/name).read_bytes()
+            assert archive.read('industrial_pc_kylin_tcp/'+name) == (TCP_DOCS/name).read_bytes()
 
 
 def test_no_redirect_placeholder_documents_or_workspace_loose_guides():

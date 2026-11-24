@@ -1,7 +1,34 @@
-# 独立在线站点往返流程；完整机械臂点位和速度继承主配置。
-# 先到真正终点，页面“返回中途拍照站”倒车至最近的中途横线。
-# 中途站点“检测”仅拍照，保存确认后自动前进至终点拍照测厚，完成后回充。
+# 麒麟专项任务：中间站测厚 → 终点自动拍照 → 返回本轮同一个中间站等待。
 base_config_file: robot_task.yaml
 receiver_ip: 169.254.199.120
 hk_bind_ip: 0.0.0.0
 station_return_enabled: true
+
+# 过渡位为六轴角度（度）；中间位和拍照位为 base_link 下 tool0 的 XYZ（米）与 RPY（度）。
+# 两站初值沿用原主任务点位。按现场分别调整，收臂路径会倒序使用本组点位。
+# 补充中间位时使用连续编号 waypoint_3、waypoint_4 等，全部在 photo 之前执行。
+station_poses:
+  middle:
+    transition_1: [-45.0, 0.0, 0.0, 0.0, 90.0, 135.0]
+    transition_2: [-45.0, -90.0, 180.0, 0.0, 0.0, 135.0]
+    waypoint_1:
+      position: [-0.435, 0.254, 0.720]
+      orientation: [-90.0, 0.0, 45.0]
+    waypoint_2:
+      position: [0.110, 0.450, 0.600]
+      orientation: [180.0, 0.0, -25.0]
+    photo:
+      position: [0.240, 0.390, 0.580]
+      orientation: [-180.0, 0.0, -90.0]
+  terminal:
+    transition_1: [-45.0, 0.0, 0.0, 0.0, 90.0, 135.0]
+    transition_2: [-45.0, -90.0, 180.0, 0.0, 0.0, 135.0]
+    waypoint_1:
+      position: [-0.435, 0.254, 0.720]
+      orientation: [-90.0, 0.0, 45.0]
+    waypoint_2:
+      position: [0.110, 0.450, 0.600]
+      orientation: [180.0, 0.0, -25.0]
+    photo:
+      position: [0.240, 0.390, 0.580]
+      orientation: [-180.0, 0.0, -90.0]

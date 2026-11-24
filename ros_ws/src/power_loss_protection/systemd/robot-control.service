@@ -6,8 +6,9 @@ ConditionPathExists=/opt/ros/jazzy/setup.bash
 
 [Service]
 Type=simple
-User=robot
-WorkingDirectory=/home/robot/project/robot_and_chassis_control-main/ros_ws
+# install_autostart.sh replaces these fields using the local configuration.
+User=@ROBOT_USER@
+WorkingDirectory=/@ROBOT_WORKSPACE@
 ExecCondition=/usr/bin/python3 /opt/power-loss-protection/power_loss_protection.py can-start --config /etc/power-loss-protection/config.json
 ExecStart=/usr/bin/python3 /opt/power-loss-protection/power_loss_protection.py launch --config /etc/power-loss-protection/config.json
 KillSignal=SIGINT

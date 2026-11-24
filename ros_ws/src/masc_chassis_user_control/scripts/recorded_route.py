@@ -350,6 +350,7 @@ class ReverseRouteFollower:
 class StandardRouteFollower:
     """标准路线前进Pure Pursuit；起点需由操作员放回同一实物基准并通过视觉对线。"""
     def __init__(self, document, anchor, config):
+        self.anchor = tuple(anchor)
         transformed = dict(document, points=[[x, y, wrap(yaw+math.pi)]
                            for x, y, yaw in reversed(document['points'])])
         self.tracker = ReverseRouteFollower(transformed,

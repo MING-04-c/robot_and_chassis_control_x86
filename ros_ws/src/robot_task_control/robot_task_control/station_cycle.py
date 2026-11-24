@@ -1,36 +1,104 @@
-"""复用当前配方的机械臂往返点位，生成终点-中途拍照-终点的任务段。"""
+"""Generate the online middle inspection, terminal photo and return workflow."""
 from copy import deepcopy
+import math
 
 
-def station_cycle_steps(original):
-    camera = next(i for i, s in enumerate(original) if s['action'] == 'camera_detection')
-    forward = next(i for i, s in enumerate(original) if s['action'] == 'line_follow' and s.get('drive_direction') == 'forward')
-    reverse = next(i for i, s in enumerate(original) if i > camera and s['action'] == 'line_follow' and s.get('drive_direction') == 'reverse')
-    outward = deepcopy(original[forward+1:camera])
-    inward = deepcopy(original[camera+1:reverse])
-    if not outward or not inward or inward[-1].get('posture') != 'travel':
-        raise ValueError('中途往返必须有完整的去程、回程以及行车关节位')
-    to_middle = deepcopy(original[reverse])
-    to_middle.update(name='reverse_to_photo_station', stop_at_intermediate=True,
-                     skip_intermediate_markers=False, route_segment='station')
-    to_final = deepcopy(original[forward])
-    to_final.update(name='forward_to_final_station', finish_at_first_marker=False,
+STATION_ROLES = ('middle_detect', 'terminal_photo', 'middle_wait')
+STATION_JOINT_NAMES = tuple(
+    station+'_'+name for station in ('middle', 'terminal')
+    for name in ('transition_1', 'transition_2'))
+
+
+def station_cycle_config(config, poses):
+    flow = config['workflow']
+    steps = flow['steps']
+    forward = next(i for i, s in enumerate(steps) if s['action'] == 'line_follow'
+                   and s.get('drive_direction') == 'forward')
+    camera = next(i for i, s in enumerate(steps) if s['action'] == 'camera_detection')
+    reverse = next(i for i, s in enumerate(steps) if s['action'] == 'line_follow'
+                   and s.get('drive_direction') == 'reverse')
+    arm_out = steps[forward+1:camera]
+    arm_in = steps[camera+1:reverse]
+    joints = {}
+    station_steps = {}
+    transition_sources = {'detection_ready': 'transition_1', 'detection_ready_2': 'transition_2'}
+    required = {'photo', *transition_sources.values()}
+    if not isinstance(poses, dict) or set(poses) != {'middle', 'terminal'}:
+        raise ValueError('station_poses must define middle and terminal')
+    for name, values in poses.items():
+        if not isinstance(values, dict):
+            raise ValueError(f'station_poses.{name} must be a mapping')
+        waypoints = [f'waypoint_{i}' for i in range(1, len(set(values)-required)+1)]
+        if len(waypoints) < 2 or set(values) != required | set(waypoints):
+            raise ValueError(f'station_poses.{name} requires transition_1, transition_2, photo '
+                             'and consecutive waypoints starting with waypoint_1 and waypoint_2')
+        for transition in transition_sources.values():
+            joints[name+'_'+transition] = coordinates(values[transition], 6, name+'.'+transition)
+        outgoing, incoming = deepcopy(arm_out), deepcopy(arm_in)
+        outward_moves = [step for step in outgoing if step['action'] == 'arm_move']
+        inward_moves = [step for step in incoming if step['action'] == 'arm_move']
+        if len(outward_moves) != 3 or len(inward_moves) != 2:
+            raise ValueError('station inspection requires two intermediate poses and a photo pose')
+        extra_out = [dict(deepcopy(outward_moves[1]), name=f'to_{name}_{key}') for key in waypoints[2:]]
+        extra_in = [dict(deepcopy(inward_moves[0]), name=f'return_{name}_{key}') for key in reversed(waypoints[2:])]
+        photo_index = outgoing.index(outward_moves[-1])
+        retract_index = incoming.index(inward_moves[0])
+        outgoing[photo_index:photo_index] = extra_out
+        incoming[retract_index:retract_index] = extra_in
+        outward_moves = outward_moves[:-1]+extra_out+outward_moves[-1:]
+        for stage, step in zip([*waypoints, 'photo'], outward_moves):
+            pose = values[stage]
+            if not isinstance(pose, dict) or set(pose) != {'position', 'orientation'}:
+                raise ValueError(f'{name}.{stage} requires position and orientation')
+            step['target_pose'].update(
+                position=coordinates(pose['position'], 3, name+'.'+stage+'.position'),
+                orientation=coordinates(pose['orientation'], 3, name+'.'+stage+'.orientation'))
+        for step, outbound in zip(extra_in+inward_moves, reversed(outward_moves[:-1])):
+            step['target_pose'] = deepcopy(outbound['target_pose'])
+        for step in outgoing+incoming:
+            if step['action'] == 'arm_posture':
+                step['posture'] = name+'_'+transition_sources[step['posture']]
+        incoming.append(dict(action='arm_posture', posture='travel_direct',
+                             step_timeout_sec=flow.get('travel_posture_timeout_sec', 600.)))
+        station_steps[name] = (outgoing, incoming)
+
+    initial = dict(steps[forward], name='to_middle_inspection', finish_at_first_marker=False,
+                   stop_at_intermediate=True, skip_intermediate_markers=False)
+    terminal = dict(steps[forward], name='middle_to_terminal', finish_at_first_marker=False,
                     skip_intermediate_markers=True, route_segment='forward')
-    home = deepcopy(original[reverse])
-    home.update(name='middle_to_charging_dock', route_segment='home', skip_intermediate_markers=True)
-    return dict(inward=inward, outward=outward, to_middle=to_middle, to_final=to_final, home=home)
+    back = dict(steps[reverse], name='return_to_saved_middle', stop_at_intermediate=True,
+                skip_intermediate_markers=False, route_segment='return_saved')
+    home = dict(steps[reverse], name='middle_to_charging_dock', route_segment='home')
+    middle_out, middle_in = station_steps['middle']
+    terminal_out, terminal_in = station_steps['terminal']
+    stopped = deepcopy(arm_out[0])
+    if stopped['action'] != 'wait_chassis_stopped':
+        raise ValueError('station inspection requires a chassis stop before opening the arm')
+    flow['steps'] = [
+        *steps[:forward], initial, *middle_out, camera_step('middle_detect'), *middle_in,
+        terminal, *terminal_out, camera_step('terminal_photo'), *terminal_in, back,
+        stopped, camera_step('middle_wait'), home, *steps[reverse+1:],
+    ]
+    config['station_joint_postures'] = joints
 
 
-def excursion_steps(original):
-    parts = station_cycle_steps(original)
-    return [*parts['inward'], parts['to_middle'], *parts['outward'],
-            dict(action='camera_detection', station_role='mid_photo', step_timeout_sec=1200.),
-            *deepcopy(parts['inward']), parts['to_final'], *deepcopy(parts['outward']),
-            dict(action='camera_detection', station_role='auto_terminal', step_timeout_sec=1200.),
-            *deepcopy(parts['inward']), deepcopy(next(s for s in original if s['action']=='line_follow' and s.get('drive_direction')=='reverse')),
-            dict(action='wait_chassis_stopped', stable_seconds=1., step_timeout_sec=15.)]
+def coordinates(values, size, field):
+    if (not isinstance(values, list) or len(values) != size
+            or any(type(value) not in (int, float) or not math.isfinite(value) for value in values)):
+        raise ValueError(f'{field} requires {size} finite numbers')
+    return list(values)
 
 
-def middle_home_steps(original):
-    parts = station_cycle_steps(original)
-    return [*parts['inward'], parts['home'], dict(action='wait_chassis_stopped', stable_seconds=1., step_timeout_sec=15.)]
+def camera_step(role):
+    return dict(action='camera_detection', station_role=role, step_timeout_sec=1200.)
+
+
+def early_home_steps(steps, current_index, role):
+    """Keep the current station's arm retract and choose the correct route anchor."""
+    next_drive = next(i for i in range(current_index+1, len(steps))
+                      if steps[i]['action'] == 'line_follow')
+    home_drive = next(i for i in range(next_drive, len(steps)) if steps[i].get('route_segment') == 'home')
+    home = deepcopy(steps[home_drive:])
+    if role == 'terminal_photo':
+        home[0].pop('route_segment')
+    return steps[current_index+1:next_drive] + home

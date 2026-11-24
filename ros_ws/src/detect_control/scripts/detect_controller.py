@@ -1654,7 +1654,7 @@ class DetectController(Node):
         raise RetryableApproachError(
             'contact_not_reached', '到达名义检测点但轴向力未达到接触阈值')
 
-    def descend_step(self):
+    def descent_feedback(self):
         current = self.current_tool()
         delta = current[:3, 3]-self.line_start[:3, 3]
         actual_distance = float(np.dot(delta, self.axis))
@@ -1665,17 +1665,31 @@ class DetectController(Node):
             raise RuntimeError('实际探入行程超过限制')
         if not self.in_workspace(current) or not self.in_workspace(current @ self.mounting):
             raise RuntimeError('实际 tool0 或探针触点超出工作空间')
-        if np.linalg.norm(current[:3, 3]-self.command[:3, 3]) > self.cfg['max_tracking_error']:
-            raise RuntimeError('导纳跟踪误差过大')
+        tracking_error = np.linalg.norm(current[:3, 3]-self.command[:3, 3])
+        tracking_limit = self.cfg['max_tracking_error']
+        if tracking_error > tracking_limit:
+            raise RuntimeError(
+                f'导纳跟踪误差过大：{tracking_error*1000:.2f} mm，上限 {tracking_limit*1000:g} mm')
+        return actual_distance
+
+    def descend_step(self):
+        actual_distance = self.descent_feedback()
         if self.phase == 'COMPLIANT_HOLD':
             return
         commanded_distance = float(np.dot(self.command[:3, 3]-self.line_start[:3, 3], self.axis))
         continuing = self.cfg['continue_until_contact']
         limit = self.travel_limit if continuing else self.nominal_distance
-        if commanded_distance >= limit-1e-7:
+        # 默认 5 mm 跟踪上限内允许 4 mm 轴向超前，给流式导纳默认的
+        # 3 mm 反向让位留出余量，接触后仍能低速建立轴向力。
+        lead_limit = self.cfg['max_tracking_error'] * 0.8
+        arrival_tolerance = min(self.cfg['pose_tolerance'], lead_limit * 0.25)
+        target_at_limit = commanded_distance >= limit-1e-7
+        if target_at_limit and actual_distance >= limit-arrival_tolerance:
             if continuing:
                 raise RetryableApproachError("travel_exhausted", f'额外接近行程已用完，轴向力仍未达到{self.cfg["contact_force"]:g}N')
             self.state('COMPLIANT_HOLD', '已到检测目标，维持阻抗控制；等待接触力达到阈值')
+            return
+        if target_at_limit:
             return
         candidate = self.command.copy()
         # 在名义点精确分段，禁止快速增量跨入名义点后的寻找接触行程。
@@ -1683,7 +1697,11 @@ class DetectController(Node):
         speed = (self.cfg['approach_speed'] if before_nominal else
                  self.cfg.get('contact_approach_speed', self.cfg['approach_speed']))
         segment_limit = min(limit, self.nominal_distance) if before_nominal else limit
-        travel = min(segment_limit, commanded_distance+speed/self.cfg['rate'])
+        # 实际反馈落后时，限制目标的轴向超前量，并由 tick 维持已验证的目标。
+        travel = min(segment_limit, commanded_distance+speed/self.cfg['rate'],
+                     actual_distance+lead_limit)
+        if travel <= commanded_distance+1e-9:
+            return
         candidate[:3, 3] = self.line_start[:3, 3]+self.axis*travel
         if not self.in_workspace(candidate) or not self.in_workspace(candidate @ self.mounting):
             raise RetryableApproachError('target_unreachable', '下一接近增量超出 tool0 或探针工作空间')
@@ -1697,6 +1715,9 @@ class DetectController(Node):
         req.ik_request.timeout.nanosec = 100000000
 
         def checked(result):
+            # IK 等待期间反馈可能后退，只在新鲜反馈仍允许时提交该目标。
+            if travel > self.descent_feedback()+lead_limit+1e-9:
+                return
             if result.error_code.val == MoveItErrorCodes.NO_IK_SOLUTION:
                 raise RetryableApproachError("target_unreachable", "接近增量没有无碰撞IK解")
             if result.error_code.val != MoveItErrorCodes.SUCCESS:

@@ -55,7 +55,7 @@ ros2 launch masc_chassis_user_control line_follow.launch.py drive_direction:=for
 ros2 launch masc_chassis_user_control line_follow.launch.py drive_direction:=reverse show_window:=true
 ```
 
-前进每隔约2cm记录一个里程计点，并保存准确终点；默认路线文件 `~/.ros/line_follow/last_route.json`，每秒至多保存一次草稿，结束/退出时再保存；只有最新里程计有效且已停稳的结束记录才标记为可返回，行驶中的草稿不可作为返回路线。新前进任务先撤销旧记录；不足10cm、记录中坐标跳变或保存失败时不能作为有效返回路线。文件用临时文件原子替换，避免写到一半被读取。`route_file:=/绝对路径/route.json` 可在两个命令中指定同一文件。
+前进每隔约2cm记录一个里程计点，并保存准确终点；默认路线文件为当前工作区的 `routes/recordings/last_route.json`，与用户名和终端当前目录无关。每秒至多保存一次草稿，结束/退出时再保存；只有最新里程计有效且已停稳的结束记录才标记为可返回，行驶中的草稿不可作为返回路线。新前进任务先撤销旧记录；不足10cm、记录中坐标跳变或保存失败时不能作为有效返回路线。文件用临时文件原子替换，避免写到一半被读取。`route_file:=/绝对路径/route.json` 可在两个命令中指定同一文件。
 
 底盘驱动随 launch 重启时里程计可能归零。倒车启用时把记录终点及其朝向对齐到当前静止里程计位姿，只对齐一次；因此必须从前进停车的实际终点、原朝向开始，中间不要搬车或手动挪动。软件不能仅凭归零后的里程计验证车是否被搬过。运行中再出现里程计重置、坐标系切换、时间倒退或不连续位姿时停车，不自动重新对齐。
 
@@ -322,7 +322,7 @@ ros2 launch masc_chassis_user_control line_follow.launch.py \
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-source /home/robot/project/robot_and_chassis_control-main/ros_ws/install/setup.bash
+source scripts/robot_env.bash
 ros2 service call /line_follow_controller/enable std_srvs/srv/SetBool '{data: true}'
 ```
 
@@ -372,7 +372,7 @@ colcon test-result --verbose
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-source /home/robot/project/robot_and_chassis_control-main/ros_ws/install/setup.bash
+source scripts/robot_env.bash
 ros2 launch masc_chassis_user_control keyboard_teleop.launch.py linear_speed:=0.05 angular_speed:=0.2
 ```
 
@@ -406,7 +406,7 @@ ros2 launch masc_chassis_user_control keyboard_teleop.launch.py linear_speed:=0.
 
 ## 本机机械臂与底盘统一工作区
 
-统一任务入口和 USB `/line_camera/*` 话题映射见 `robot_task_control/README.md`。统一工作流中的循迹由任务控制器开启，预览默认关闭；本文件独立 line_follow.launch.py 默认自动循迹。键盘使用 `ros2 launch masc_chassis_user_control keyboard_teleop.launch.py`，预览默认开启。请先退出其他底盘启动会话，再启动键盘控制。
+统一任务入口和 USB `/line_camera/*` 话题映射见 [总体任务](../../docs/tasks/总体任务指南.md)。统一工作流中的循迹由任务控制器开启，预览默认关闭；本文件独立 line_follow.launch.py 默认自动循迹。键盘使用 `ros2 launch masc_chassis_user_control keyboard_teleop.launch.py`，预览默认开启。请先退出其他底盘启动会话，再启动键盘控制。
 ## 连续可信段循迹
 
 循迹每帧从车身近端开始，仅使用第一段连续实测中线，纵向缺口超过
@@ -421,7 +421,7 @@ ros2 launch masc_chassis_user_control keyboard_teleop.launch.py linear_speed:=0.
 两端不吻合、仅有单端或缺口过大则截断。把 max_bridge_gap_ratio 设为0可关闭缺口通过。
 两端方向改用实测支撑点的中位数成对斜率和拟合位置，降低单个端点毛刺的影响；
 上游已加入局部明度补偿和按实测点数自适应的霍夫线段拟合，规则与参数见
-工作区 `docs/chassis/LINE_FOLLOW_REFERENCE_20261029.md`。
+工作区 `docs/archive/chassis/亮度渐变与断线处理_20261029.md`。
 前瞻落在已接受的范围内，段变短时减速，不足最小跨度或有效比例时发零速度。
 近端跨度门槛 `min_forward_span_ratio` 为0.05，有效比例门槛 `min_valid_row_fraction`
 为0.06，允许尚有短实测线段时继续低速推进。两侧支撑长度通过
@@ -595,7 +595,7 @@ ros2 topic pub --once /line_follow/resume std_msgs/msg/Empty '{}'
 
 `/line_follow/status` 的 `station_counts` 提供 `encountered/ignored/arrived/resumed/passed/uncertain`；`stop_marker.station_history` 保留每根横线的动作，`current_station_number` 和 `ignored_station_number` 标明当前目标和离站旧线。`/line_follow/station_events` 为事件流（`std_msgs/String`，JSON），晚订阅者可从状态查看本轮历史。
 
-本轮事件和计数异步原子保存到 `~/.ros/line_follow/last_station_log.json`，可通过只读启动参数 `station_log_file` 修改。前进路线 `last_route.json` 还会保存 `station_events`；下一次倒车可打印前进已记录站点的逆序供核对，实际倒车仍独立编号，不凭期望总数伪造站点或停车。旧路线无事件时明确报告“不能推断总横线数”。事件中的 `odom_pose_at_receipt` 是接收时车体里程计位置，用于追踪，不是标定后的横线世界坐标。账本表示已观测站点，不保证是场地全部横线的完整地图。
+本轮事件和计数异步原子保存到当前工作区的 `routes/recordings/last_station_log.json`，可通过只读启动参数 `station_log_file` 修改。前进路线 `last_route.json` 还会保存 `station_events`；下一次倒车可打印前进已记录站点的逆序供核对，实际倒车仍独立编号，不凭期望总数伪造站点或停车。旧路线无事件时明确报告“不能推断总横线数”。事件中的 `odom_pose_at_receipt` 是接收时车体里程计位置，用于追踪，不是标定后的横线世界坐标。账本表示已观测站点，不保证是场地全部横线的完整地图。
 
 ## 倒车充电模式
 
@@ -606,7 +606,7 @@ ros2 launch masc_chassis_user_control line_follow.launch.py \
   drive_direction:=reverse charging_mode:=true show_window:=true
 ```
 
-需要已保存的同一路线前进记录（默认`~/.ros/line_follow/last_route.json`），不是任意起点的未知路线倒车。前进记录与普通倒车入口不变。`charging_mode:=false`仍使用原来的横线终停规则。
+需要已保存的同一路线前进记录（默认`ros_ws/routes/recordings/last_route.json`），不是任意起点的未知路线倒车。前进记录与普通倒车入口不变。`charging_mode:=false`仍使用原来的横线终停规则。
 
 流程：先按记录路线返程，在剩余约60cm、近端视觉连续3帧可信且剩余路线为直线/缓弯时进入末段。使用画面上方靠车头的局部主线，先单独摆正，再单独横移回中；每次切换等待新帧与停稳，确认回中后只发直线倒车指令。方向目标3°；有实测地面映射时回中目标1.5cm，无映射时为半图宽的0.04（640宽约13像素），不能把像素比例当成厘米。末段未看到横线时不高于0.02m/s，看到横线或到达横线后不高于0.008m/s。
 
@@ -642,4 +642,4 @@ ros2 topic echo /line_follow/status
 本机实测桩充电由SDK的 `dock_charging` 字段反馈，所以循迹/联合充电任务默认
 `charging_status_layout=byte_flags`；仅另一版32位协议使用 `bitfield32`。
 
-当前底盘阶段划分、Nav2参考和直接launch实车测试流程见[底盘循迹逻辑](../../docs/tasks/CHASSIS_NAVIGATION_LOGIC.md)。
+现行命令见[底盘操作](../../docs/chassis/底盘操作指南.md)，控制设计背景见[底盘循迹历史笔记](../../docs/archive/chassis/底盘导航逻辑历史记录.md)。

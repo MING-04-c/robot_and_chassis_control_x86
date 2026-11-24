@@ -22,6 +22,7 @@ from launch.substitutions import LaunchConfiguration, NotSubstitution, PathJoinS
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
+from masc_chassis_user_control.route_paths import resolve_route_path
 
 
 def generate_launch_description():
@@ -361,7 +362,7 @@ def generate_launch_description():
             DeclareLaunchArgument("start_hk_camera", default_value="true"),
             DeclareLaunchArgument("start_line_camera", default_value="true"),
             DeclareLaunchArgument("line_navigation_mode", default_value="vision"),
-            DeclareLaunchArgument("standard_route_file", default_value="~/.ros/line_follow/standards/route_01/standard_route.json"),
+            DeclareLaunchArgument("standard_route_file", default_value=str(resolve_route_path('routes/standards/route_01/standard_route.json'))),
             DeclareLaunchArgument("line_record_route", default_value="true"),
             DeclareLaunchArgument("standard_route_output", default_value=""),
             DeclareLaunchArgument("capture_config_file", default_value=""),
@@ -404,7 +405,7 @@ def generate_launch_description():
             DeclareLaunchArgument("line_reverse_speed", default_value="0.05"),
             DeclareLaunchArgument("line_start_alignment_min_lateral_speed", default_value="0.02"),
             DeclareLaunchArgument("line_start_alignment_lateral_speed", default_value="0.03"),
-            DeclareLaunchArgument("line_route_file", default_value="~/.ros/line_follow/last_route.json"),
+            DeclareLaunchArgument("line_route_file", default_value=str(resolve_route_path('routes/recordings/last_route.json'))),
             DeclareLaunchArgument("line_route_visual_finish", default_value="true"),
             DeclareLaunchArgument('line_charging_mode', default_value='false'),
             DeclareLaunchArgument('line_charging_status_layout', default_value='byte_flags'),

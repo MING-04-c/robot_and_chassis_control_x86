@@ -68,8 +68,8 @@ line_follow_controller:
     route_finish_speed: 0.03 # m/s，最后直线相机倒车速度上限
     route_finish_extra_distance: 0.10 # m，超过原记录起点最多10cm找线，超限锁停
     route_camera_stop: true # 记录路线倒车启用横线停车；相机超时暂停
-    route_file: ~/.ros/line_follow/last_route.json
-    station_log_file: ~/.ros/line_follow/last_station_log.json # 本轮横线身份、动作及计数，后台保存
+    route_file: routes/recordings/last_route.json
+    station_log_file: routes/recordings/last_station_log.json # 相对当前工作区，不依赖用户名。
     odom_topic: /wheel_odom
     route_sample_distance: 0.02 # m，路线采样间隔；终点额外保存
     route_max_speed: 0.125 # m/s，路线跟踪上限；倒车仍受reverse_max_speed=0.05约束

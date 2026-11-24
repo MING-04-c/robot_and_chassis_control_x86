@@ -13,13 +13,18 @@ def load_postures(path):
     values = yaml.safe_load(Path(path).expanduser().read_text())
     output = {}
     keys = ('travel', 'detection_ready') + (('detection_ready_2',) if 'detection_ready_2' in values else ())
-    for key in keys:
-        angles = values[key]
+    extra = values.get('station_joint_postures', {})
+    if (not isinstance(extra, dict) or set(extra) - {
+            'middle_transition_1', 'middle_transition_2', 'terminal_transition_1', 'terminal_transition_2'}):
+        raise ValueError('Invalid station joint posture names')
+    for key, angles in {**{key: values[key] for key in keys}, **extra}.items():
         if (not isinstance(angles, list) or len(angles) != 6 or
                 any(isinstance(x, bool) or not isinstance(x, (int, float)) or
                     not math.isfinite(x) for x in angles)):
             raise ValueError(key+'必须是六个有限角度，单位度')
         output[key] = [math.radians(x) for x in angles]
+    if extra:
+        output['travel_direct'] = output['travel'].copy()
     return output
 
 

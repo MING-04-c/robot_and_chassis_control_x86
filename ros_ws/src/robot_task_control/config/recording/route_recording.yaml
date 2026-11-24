@@ -1,0 +1,8 @@
+# One launch records forward, saves a versioned standard, and reverses home.
+routes_directory: routes  # 当前工作区的routes；可改绝对路径或用routes_dir启动参数覆盖。
+route_name: route_01
+forward_speed: 0.03
+reverse_speed: 0.05
+show_window: true
+charging_mode: false  # Return to the start line; no extra charging search.
+intermediate_stop_seconds: 5.0  # Both outbound recording and reverse return.

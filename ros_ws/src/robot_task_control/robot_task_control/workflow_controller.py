@@ -70,12 +70,13 @@ class WorkflowController(Node):
         self.camera_detection_status_time = None
         self.camera_detection_start_client = self.create_client(
             Trigger, '/camera_detection_task/start')
+        from robot_task_control.station_cycle import STATION_ROLES
         self.station_camera_clients = {
             role: self.create_client(Trigger, '/camera_detection_task/start_'+role)
-            for role in ('mid_photo', 'auto_terminal')}
+            for role in STATION_ROLES}
         self.station_route_clients = {
             role: self.create_client(Trigger, '/line_follow_controller/prepare_station_'+role)
-            for role in ('station', 'forward', 'home')}
+            for role in ('return_saved', 'forward', 'home')}
         self.camera_detection_stop_client = self.create_client(
             Trigger, '/camera_detection_task/stop')
         self.create_subscription(String, '/camera_detection_task/status',
@@ -102,8 +103,9 @@ class WorkflowController(Node):
         self.posture_status = None
         self.posture_status_time = None
         self.posture_request_id = None
-        posture_names = ('travel', 'detection_ready') + (('detection_ready_2',) if any(
-            step.get('posture') == 'detection_ready_2' for step in self.steps) else ())
+        posture_names = dict.fromkeys(['travel', 'detection_ready', *(
+            step['posture'] for step in self.steps+self.workflow['station_steps']
+            if step['action'] == 'arm_posture')])
         self.posture_clients = {name: self.create_client(Trigger, '/arm_joint_postures/'+name)
                                 for name in posture_names}
         self.posture_cancel_client = self.create_client(Trigger, '/arm_joint_postures/cancel')
@@ -186,6 +188,7 @@ class WorkflowController(Node):
         self.route_checkpoint_client = self.create_client(Trigger, '/line_follow_controller/save_route')
         self.route_checkpoint_file = None
         self.follow_resume_publisher = self.create_publisher(Empty, '/line_follow/resume', 10)
+        self.station_resume_client = self.create_client(Trigger, '/line_follow_controller/resume_station')
         self.follow_resume_sent = float('-inf')
         self.require_image_receiver = bool(
             self.declare_parameter("require_image_receiver", False).value
@@ -197,11 +200,12 @@ class WorkflowController(Node):
         self.line_stream_client = self.create_client(SetBool, "/line_camera/camera_node/streaming")
         self.follow_status = None
         self.follow_status_time = None
+        self.follow_intermediate_since = None
         self.wheel_odom = None
         self.wheel_odom_received = None
         self.stationary_since = None
         odom_topic = str(self.declare_parameter("chassis_odom_topic", "/wheel_odom").value)
-        if any(step['action'] == 'wait_chassis_stopped' for step in self.steps):
+        if any(step['action'] in ('wait_chassis_stopped', 'line_follow') for step in self.steps):
             self.create_subscription(Odometry, odom_topic, self.on_wheel_odom, 10)
         self.create_subscription(
             String, "/line_follow/status", self.on_follow_status, 10
@@ -353,6 +357,13 @@ class WorkflowController(Node):
         ):
             raise ValueError("workflow YAML must contain a 'workflow' mapping")
         workflow = document["workflow"]
+        from robot_task_control.station_cycle import STATION_JOINT_NAMES, STATION_ROLES
+        extra_postures = document.get('station_joint_postures', {})
+        if not isinstance(extra_postures, dict) or set(extra_postures)-set(STATION_JOINT_NAMES):
+            raise ValueError('Invalid station joint posture names')
+        posture_names = {'travel', 'detection_ready', 'detection_ready_2', *extra_postures}
+        if extra_postures:
+            posture_names.add('travel_direct')
         for name, default in (
             ('travel_posture_timeout_sec', 600.0), ('device_check_timeout_sec', 120.0),
             ('device_ready_stable_sec', 1.0), ('line_stream_service_timeout_sec', 5.0),
@@ -402,8 +413,10 @@ class WorkflowController(Node):
                     raise ValueError(f"workflow step {index} requires a valid config_file path")
             if action == 'camera_detection' and timeout < 30.0:
                 raise ValueError(f'workflow step {index} camera_detection timeout must be at least 30 seconds')
-            if action == 'arm_posture' and step.get('posture') not in ('travel', 'detection_ready', 'detection_ready_2'):
-                raise ValueError('arm_posture requires travel, detection_ready or detection_ready_2')
+            if action == 'camera_detection' and 'station_role' in step and step['station_role'] not in STATION_ROLES:
+                raise ValueError('Unknown camera station role')
+            if action == 'arm_posture' and step.get('posture') not in posture_names:
+                raise ValueError('arm_posture requires a configured posture')
             if action == 'line_follow' and step.get('service_intermediate_stations', False):
                 if not station_steps or not workflow.get('arm_postures_before_chassis', False):
                     raise ValueError('站点动作需要station_steps和行驶姿态保护')
@@ -422,6 +435,9 @@ class WorkflowController(Node):
                     raise ValueError(f'workflow step {index} drive_direction must be forward or reverse')
                 if type(step.get('skip_intermediate_markers', False)) is not bool:
                     raise ValueError(f'workflow step {index} skip_intermediate_markers must be boolean')
+                dwell = step.get('intermediate_stop_seconds', 0.)
+                if (type(dwell) not in (int, float) or not math.isfinite(dwell) or not 0 <= dwell <= 60.):
+                    raise ValueError(f'workflow step {index} intermediate_stop_seconds must be 0..60 seconds')
                 if type(step.get('return_to_start', False)) is not bool:
                     raise ValueError(f'workflow step {index} return_to_start must be boolean')
                 until_untrusted = step.get("until_untrusted", False)
@@ -770,10 +786,16 @@ class WorkflowController(Node):
 
     def on_follow_status(self, message):
         try:
-            self.follow_status = json.loads(message.data).get("state")
-            self.follow_status_time = monotonic()
+            now = monotonic()
+            state = json.loads(message.data).get("state")
+            if (state != 'stop_marker_intermediate' or self.follow_status != state
+                    or self.follow_status_time is None or now-self.follow_status_time > 1.):
+                self.follow_intermediate_since = None
+            self.follow_status = state
+            self.follow_status_time = now
         except (ValueError, AttributeError):
             self.follow_status = None
+            self.follow_intermediate_since = None
 
     def request_bool(self, client, value, callback):
         request = SetBool.Request()
@@ -819,7 +841,7 @@ class WorkflowController(Node):
                 return
             self.capture_process = None
             if code == 0:
-                self.get_logger().info("HK和RGB-D已采集并完成TCP发送")
+                self.get_logger().info("HK、RGB 和深度图采集完成")
                 self.complete_step()
             else:
                 self.fail_workflow(f"任务末尾拍照/发送失败，退出码{code}；本地数据保留，查看采集日志和status.json")
@@ -904,9 +926,14 @@ class WorkflowController(Node):
             if not self.follow_parameters.services_are_ready():
                 return
             self.phase = 'follow_direction_pending'
-            self.add_callback(self.follow_parameters.set_parameters([
+            parameters = [
                 Parameter('drive_direction', value=step['drive_direction']),
-                Parameter('reverse_return_to_start', value=step.get('return_to_start', False))]), self.on_follow_direction)
+                Parameter('reverse_return_to_start', value=step.get('return_to_start', False)),
+            ]
+            if 'reverse_skip_intermediate_markers' in step:
+                parameters.append(Parameter('reverse_skip_intermediate_markers',
+                                            value=step['reverse_skip_intermediate_markers']))
+            self.add_callback(self.follow_parameters.set_parameters(parameters), self.on_follow_direction)
             return
         if self.phase in ("ready", 'follow_prepare'):
             if not (
@@ -921,6 +948,7 @@ class WorkflowController(Node):
             self.follow_last_tracking = monotonic()
             self.follow_boundary_since = None
             self.follow_station_confirm_since = None
+            self.follow_intermediate_since = None
             if not self.stop_pid_before_follow:
                 self.phase = "follow_select"
                 return
@@ -962,6 +990,8 @@ class WorkflowController(Node):
                 self.follow_status_time is not None
                 and now - self.follow_status_time <= 1.0
             )
+            if not fresh or self.follow_status != 'stop_marker_intermediate':
+                self.follow_intermediate_since = None
             if fresh and self.follow_status == 'reverse_finish_search_limit':
                 self.fail_workflow('已到返程搜索距离边界，仍未确认终点横线；底盘保持停车')
                 return
@@ -987,20 +1017,32 @@ class WorkflowController(Node):
                     "倒车终点横线已到，但横向或朝向尚未达标；底盘保持停车，返程未完成，不执行后续步骤"
                 )
                 return  # 必须早于计时结束判断，不能用运行时长替代最终居中。
+            if fresh and self.follow_status == 'station_return_target_missed':
+                self.fail_workflow('返程未能在本轮记录的中间站确认横线；底盘保持停车')
+                return
             if (fresh and self.follow_status == "stop_marker_intermediate"
                     and not step.get('finish_at_first_marker', False)
                     and not step.get('stop_at_intermediate', False)):
                 if step.get('service_intermediate_stations', False) and self.station_rearmed:
                     self.begin_station(step)
                     return
-                if step.get('skip_intermediate_markers', False) and now-self.follow_resume_sent >= 1.:
+                if step.get('auto_continue_station', False) and not self.station_rearmed:
+                    if now-self.follow_resume_sent > float(step.get('marker_confirm_timeout_sec', 5.)):
+                        self.fail_workflow('中途站继续请求未生效，底盘保持停车')
+                    return
+                if (step.get('skip_intermediate_markers', False)
+                        and self.intermediate_stop_ready(step, now)
+                        and now-self.follow_resume_sent >= 1.):
                     self.follow_resume_publisher.publish(Empty())
                     self.follow_resume_sent = now
-                    self.get_logger().info('返程途中站自动继续，仅在原出发点结束倒车')
+                    self.get_logger().info(
+                        '前进中途站停留完成，自动继续至终点横线'
+                        if step.get('drive_direction') == 'forward'
+                        else '返程中途站停留完成，自动继续至原出发点')
                 self.follow_last_tracking = now
                 self.follow_boundary_since = None
                 self.follow_station_confirm_since = None
-                return  # 等待 /line_follow/resume，新消息到达前既不完成也不累计行走时间。
+                return  # 自动模式发继续请求；其他模式等待操作员。均不提前完成当前路段。
             if fresh and self.follow_status in (
                     "stop_marker_settling", "stop_marker_confirming", "stop_marker_averaging", "stop_marker_overshoot",
                     "stop_marker_missing", "stop_marker_unknown"):
@@ -1008,7 +1050,10 @@ class WorkflowController(Node):
                     self.follow_station_confirm_since = now
                 confirm_timeout = float(step.get('marker_confirm_timeout_sec', 5.0))
                 if now-self.follow_station_confirm_since > confirm_timeout:
-                    self.fail_workflow(f"停止线位置在{confirm_timeout:g}秒内未稳定到停车容差内；保持停车，请检查位置误差")
+                    if self.follow_status == 'stop_marker_missing':
+                        self.fail_workflow(f'停车等待{confirm_timeout:g}秒仍未重新识别已锁定的横线；底盘保持停车')
+                    else:
+                        self.fail_workflow(f"停止线位置在{confirm_timeout:g}秒内未稳定到停车容差内；保持停车，请检查位置误差")
                     return
                 self.follow_last_tracking = now
                 self.follow_boundary_since = None
@@ -1047,7 +1092,7 @@ class WorkflowController(Node):
                             self.follow_tracking_seconds >= float(step["seconds"]))
             route_complete = fresh and self.follow_status == "reverse_route_complete"
             if fresh and step.get('stop_at_intermediate') and (route_complete or self.follow_status == 'stop_marker_final'):
-                self.fail_workflow('已到返程终点但未确认中途横线；保持停车，不展开机械臂')
+                self.fail_workflow('已到路线边界但未确认目标中途横线；保持停车，不展开机械臂')
                 return
             final_marker = fresh and (self.follow_status == "stop_marker_final" or
                 (step.get('finish_at_first_marker', False) or step.get('stop_at_intermediate', False))
@@ -1188,27 +1233,73 @@ class WorkflowController(Node):
         self.station_resume_requested = False
         self.station_rearmed = False
         station = deepcopy(self.workflow['station_steps'])
-        self.steps[self.step_index:self.step_index+1] = station+[{'action': 'continue_line_follow'}]
+        self.steps[self.step_index:self.step_index+1] = station+[{
+            'action': 'continue_line_follow',
+            'step_timeout_sec': float(self.workflow.get('travel_posture_timeout_sec', 600.)),
+        }]
         self.step_started = monotonic()
-        self.get_logger().info('途中站：底盘输出已锁定，执行本站机械臂动作，完成后等待开始消息')
+        self.get_logger().info('途中站：底盘输出已锁定，执行本站机械臂动作')
 
     def advance_station_continue(self):
         if self.station_context is None:
             self.fail_workflow('途中站上下文丢失')
             return
+        step = self.station_context['step']
+        automatic = step.get('auto_continue_station', False)
+        now = monotonic()
+        if (automatic and self.phase in (
+                'station_resume_marker', 'station_resume_marker_pending',
+                'station_resume_mux', 'station_resume_mux_pending')
+                and now >= self.station_resume_deadline):
+            self.fail_workflow('中途站恢复循迹超时，底盘保持停车：'+self.station_resume_detail)
+            return
         if self.phase == 'ready':
-            self.phase = 'station_wait_start'
-            self.get_logger().info('本站动作完成，停在中转姿态；等待下一次开始消息')
+            self.phase = 'station_travel' if automatic else 'station_wait_start'
+            if not automatic:
+                self.get_logger().info('本站动作完成，停在中转姿态；等待下一次开始消息')
         if self.phase == 'station_wait_start':
             self.step_started = monotonic()  # 人工等待没有运动，不消耗动作超时。
             if not self.station_resume_requested:
                 return
             self.phase = 'station_travel'
         if self.phase in ('station_travel', 'posture_accept_pending', 'posture_wait'):
-            self.advance_arm_posture('travel', next_phase='station_resume_mux')
+            next_phase = 'station_resume_camera' if automatic else 'station_resume_mux'
+            self.advance_arm_posture('travel', next_phase=next_phase)
+        elif self.phase == 'station_resume_camera':
+            if self.prepare_step_camera('line_follow'):
+                dwell = float(step.get('intermediate_stop_seconds', 0.))
+                self.station_resume_deadline = monotonic()+dwell+float(step.get('marker_confirm_timeout_sec', 5.))
+                self.station_resume_detail = '等待中途站状态和轮速停稳确认'
+                self.follow_resume_sent = float('-inf')
+                self.phase = 'station_resume_marker'
+        elif self.phase == 'station_resume_marker':
+            if (self.follow_status != 'stop_marker_intermediate'
+                    or self.follow_status_time is None
+                    or not 0 <= now-self.follow_status_time <= 1.
+                    or not self.intermediate_stop_ready(step, now)
+                    or now-self.follow_resume_sent < .5):
+                return
+            if not self.station_resume_client.service_is_ready():
+                self.station_resume_detail = '循迹恢复服务不可用'
+                return
+            self.follow_resume_sent = now
+            self.phase = 'station_resume_marker_pending'
+            future = self.station_resume_client.call_async(Trigger.Request())
+            self.add_callback(future, self.on_station_marker_released)
         elif self.phase == 'station_resume_mux':
+            if automatic:
+                self.station_resume_detail = '等待底盘速度输出放行'
             self.phase = 'station_resume_mux_pending'
             self.request_bool(self.mux_enable_client, True, self.on_station_released)
+
+    def on_station_marker_released(self, future):
+        try:
+            response = future.result()
+        except Exception as error:
+            self.fail_workflow('循迹恢复服务调用失败，底盘保持停车：'+str(error))
+            return
+        self.station_resume_detail = response.message
+        self.phase = 'station_resume_mux' if response.success else 'station_resume_marker'
 
     def on_station_released(self, future):
         self.checked_bool(future, 'follow_tracking')
@@ -1223,7 +1314,9 @@ class WorkflowController(Node):
         self.step_started = monotonic()
         self.station_context = None
         self.station_resume_requested = False
-        self.follow_resume_publisher.publish(Empty())
+        self.follow_resume_sent = monotonic()
+        if not context['step'].get('auto_continue_station', False):
+            self.follow_resume_publisher.publish(Empty())
         self.get_logger().info('行驶关节姿态已实际到位，继续循迹；路线记录沿用，不重新启停驱动')
 
     def on_compliant_wrench(self, message):
@@ -1460,16 +1553,15 @@ class WorkflowController(Node):
             status = self.camera_detection_status
             if not status:
                 return
+            role = self.current_step().get('station_role')
+            if role and status.get('station_role') != role:
+                return
             state = status.get('state')
             if state == 'DONE':
                 reason = status.get('return_reason')
-                if reason == 'return_station':
-                    from robot_task_control.station_cycle import excursion_steps
-                    self.steps[self.step_index+1:] = excursion_steps(self.original_steps)
-                elif (self.current_step().get('station_role') == 'mid_photo'
-                        and reason in ('go_home', 'low_battery')):
-                    from robot_task_control.station_cycle import middle_home_steps
-                    self.steps[self.step_index+1:] = middle_home_steps(self.original_steps)
+                if role in ('middle_detect', 'terminal_photo') and reason in ('go_home', 'low_battery'):
+                    from robot_task_control.station_cycle import early_home_steps
+                    self.steps[self.step_index+1:] = early_home_steps(self.steps, self.step_index, role)
                 self.complete_step()
             elif state == 'FAULT':
                 self.fail_workflow('相机触碰测厚任务失败：'+str(status.get('message', '未知错误')))
@@ -1485,9 +1577,39 @@ class WorkflowController(Node):
             return
         self.phase = 'camera_detection_running'
 
+    def intermediate_stop_ready(self, step, now):
+        """Count dwell only while fresh source-stamped wheel feedback is stationary."""
+        duration = float(step.get('intermediate_stop_seconds', 0.))
+        message = self.wheel_odom
+        received = self.wheel_odom_received
+        if message is None or received is None or not 0 <= now-received <= .5:
+            self.follow_intermediate_since = None
+            return False
+        stamp = message.header.stamp
+        age = (self.get_clock().now().nanoseconds-(stamp.sec*10**9+stamp.nanosec))/1e9
+        twist = message.twist.twist
+        linear = [twist.linear.x, twist.linear.y, twist.linear.z]
+        angular = [twist.angular.x, twist.angular.y, twist.angular.z]
+        if (stamp.sec == 0 and stamp.nanosec == 0 or not -.1 <= age <= .5
+                or not all(math.isfinite(v) for v in linear+angular)
+                or math.sqrt(sum(v*v for v in linear)) > .005
+                or math.sqrt(sum(v*v for v in angular)) > .02):
+            self.follow_intermediate_since = None
+            return False
+        if self.follow_intermediate_since is None:
+            self.follow_intermediate_since = now
+            self.get_logger().info(f'中途站已停稳，停留 {duration:g} 秒后自动继续')
+        return now-self.follow_intermediate_since >= duration
+
     def on_wheel_odom(self, message):
+        now = monotonic()
+        if (self.wheel_odom_received is None or now-self.wheel_odom_received > .5):
+            self.follow_intermediate_since = None
         self.wheel_odom = message
-        self.wheel_odom_received = monotonic()
+        self.wheel_odom_received = now
+        if self.follow_intermediate_since is not None:
+            # Reset even if a moving sample arrives between two workflow ticks.
+            self.intermediate_stop_ready(self.current_step() or {}, now)
         step = self.current_step()
         if step is not None and step['action'] == 'wait_chassis_stopped':
             twist = message.twist.twist

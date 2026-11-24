@@ -40,6 +40,7 @@ from line_follow_control import (ControlConfig, SteeringDirectionGuard, coordina
 
 from dock_departure import DockDeparture
 from recorded_route import StandardRouteFollower
+from masc_chassis_user_control.route_paths import resolve_route_path
 from forward_navigation import ForwardNavigationConfig, ForwardRouteNavigator, VisualCommand
 
 
@@ -65,7 +66,8 @@ class LineFollowNode(Node):
         self.navigation_mode = self.declare_parameter('navigation_mode', 'vision', fixed).value
         if self.navigation_mode not in ('vision', 'replay'):
             raise ValueError('navigation_mode must be vision or replay')
-        self.standard_file = self.declare_parameter('standard_route_file', '~/.ros/line_follow/standards/route_01/standard_route.json', fixed).value
+        self.standard_file = str(resolve_route_path(self.declare_parameter(
+            'standard_route_file', 'routes/standards/route_01/standard_route.json', fixed).value))
         self.standard_document = self.standard_follower = None
         self.standard_fault = None
         self.standard_correction = 0.
@@ -75,6 +77,9 @@ class LineFollowNode(Node):
         self.station_segment_pending = ''
         self.station_forward_active = False
         self.station_segment_pose = None
+        self.station_departure_marker = None
+        self.saved_middle = None
+        self.station_return_active = False
         self.standard_visual_loss_timeout = float(self.declare_parameter('standard_visual_loss_timeout', 5., fixed).value)
         self.standard_visual_loss_distance = float(self.declare_parameter('standard_visual_loss_distance', .30, fixed).value)
         if not 0. <= self.standard_visual_loss_timeout <= 10. or not 0. <= self.standard_visual_loss_distance <= .50:
@@ -123,14 +128,15 @@ class LineFollowNode(Node):
         self.last_return_camera_check = 0.
         self.return_camera_stamp = -1
         self.record_route = self.declare_parameter('record_route', True, fixed).value
-        self.route_file = self.declare_parameter('route_file', '~/.ros/line_follow/last_route.json', fixed).value
+        self.route_file = str(resolve_route_path(self.declare_parameter(
+            'route_file', 'routes/recordings/last_route.json', fixed).value))
         if Path(self.standard_file).expanduser().resolve() == Path(self.route_file).expanduser().resolve():
             raise ValueError('标准路线与当次路线必须分别保存，防止重放时覆盖标准数据')
         self.frozen_route_file = None
         self.route_checkpoint = None
         self.checkpoint_invalid_reason = None
-        self.station_log_file = self.declare_parameter(
-            'station_log_file', '~/.ros/line_follow/last_station_log.json', fixed).value
+        self.station_log_file = str(resolve_route_path(self.declare_parameter(
+            'station_log_file', 'routes/recordings/last_station_log.json', fixed).value))
         self.station_run_events = []
         self.route_config = RouteConfig(**{name: self.declare_parameter('route_'+name, value, fixed).value
                                           for name, value in vars(RouteConfig()).items()})
@@ -263,8 +269,9 @@ class LineFollowNode(Node):
         self.route_pub = self.create_publisher(NavPath, '/line_follow/recorded_path', 1)
         self.create_service(SetBool, '~/enable', self.on_enable)
         self.create_service(Trigger, '~/ready', self.on_ready)
+        self.create_service(Trigger, '~/resume_station', self.on_resume_station)
         self.create_service(Trigger, '~/save_route', self.on_save_route)
-        for segment in ('station', 'forward', 'home'):
+        for segment in ('station', 'forward', 'home', 'return_saved'):
             self.create_service(Trigger, '~/prepare_station_'+segment,
                 lambda request, response, mode=segment: self.prepare_station_segment(mode, response))
         self.add_on_set_parameters_callback(self.on_parameters)
@@ -522,7 +529,7 @@ class LineFollowNode(Node):
         if result is not None and result[2] is not None and rclpy.ok():
             self.get_logger().warning(f'站点日志保存失败：{result[2]}')
 
-    def load_return_route(self):
+    def load_return_route(self, document=None):
         self.charge_candidate_at = None
         self.dock = ChargingDock(self.route_config, self.dock_limit)
         self.return_tracker = None
@@ -537,7 +544,7 @@ class LineFollowNode(Node):
         self.finish_straight_frames = self.finish_goal_frames = self.strafe_entry_frames = 0
         filename = self.return_route_filename()
         try:
-            self.route_document = load_route(filename)
+            self.route_document = document if document is not None else load_route(filename)
             self.route_load_error = None
             known = self.recorded_station_order()
             if known:
@@ -654,6 +661,10 @@ class LineFollowNode(Node):
         # 提前视觉接管只改变转向来源；原30cm终点范围之外仍保留途中站语义。
         remaining = (self.return_tracker.diagnostics.get('remaining_m', math.inf)
                      if self.return_tracker is not None else math.inf)
+        if self.config.reverse_skip_intermediate_markers:
+            # Bypassed markers do not enter the encounter ledger. Only arm
+            # the parking bar near the recorded start of the route.
+            return self.return_finish is not None and remaining <= min(.10, self.route_config.finish_distance)
         if self.config.reverse_return_to_start:
             stations = self.recorded_station_order()
             if any(event.get('action') == 'ignored_departure'
@@ -666,6 +677,10 @@ class LineFollowNode(Node):
                     return False
         return (self.return_finish is not None and self.return_tracker is not None
                 and remaining <= self.route_config.finish_distance)
+
+    def saved_middle_error(self):
+        """Distance along the standard route from this run's confirmed middle stop."""
+        return self.return_tracker.arc[-1]-self.return_tracker.progress-self.saved_middle[0]
 
     def visual_finish_command(self, pose, dt):
         guard = self.return_finish
@@ -772,8 +787,16 @@ class LineFollowNode(Node):
         stopped = (abs(self.latest_odom['v']) < .005 and abs(self.latest_odom['vy']) < .005
                    and abs(self.latest_odom['w']) < .015)
         feedback = self.return_visual_feedback()
+        near_start = (self.return_tracker.diagnostics.get('remaining_m', math.inf) <= self.dock_limit
+                      and math.dist(pose[:2], self.return_finish.goal) <= self.dock_limit)
+        moving_straight = (self.latest_odom['v'] <= .005 and abs(self.latest_odom['vy']) < .005
+                           and abs(self.latest_odom['w']) < .015)
+        previous_dock_state = self.dock.state
         v, self.reverse_vy, w, reason = self.dock.command(pose, feedback, self.return_camera_stamp,
-            time.monotonic(), self.config, stopped, terminal, self.marker_gate.error)
+            time.monotonic(), self.config, stopped, terminal, self.marker_gate.error,
+            allow_line_loss_creep=(near_start or terminal) and moving_straight)
+        if self.dock.state == 'line_loss_creep' and previous_dock_state != self.dock.state:
+            self.get_logger().info('回桩末段主线暂失，按里程计限速直退')
         if reason.startswith('charging_dock_'):
             self.return_fault = reason
         self.return_finish.diagnostics['charging_dock'] = self.dock.snapshot()
@@ -885,7 +908,15 @@ class LineFollowNode(Node):
             if self.return_tracker is not None:
                 v, w, reason = self.return_tracker.command(self.latest_odom['pose'],
                     min(self.config.forward_speed, self.config.reverse_max_speed, self.route_config.max_speed))
-                if (self.return_finish is None and self.route_visual_finish and self.return_camera_stop_enabled()
+                if self.station_return_active:
+                    error = self.saved_middle_error()
+                    at_marker = self.marker_gate.arrived and self.marker_gate.latched_kind == 'intermediate'
+                    if error < -.15 or (at_marker and (
+                            abs(error) > .15 or math.dist(self.latest_odom['pose'][:2], self.saved_middle[1]) > .20)):
+                        self.return_fault = reason = 'station_return_target_missed'
+                        v = w = 0.
+                if (self.return_fault is None and self.return_finish is None
+                        and self.route_visual_finish and self.return_camera_stop_enabled()
                         and reason in ('reverse_route_tracking', 'reverse_route_complete')
                         and self.return_tracker.diagnostics['remaining_m'] <= self.route_config.finish_straight_distance
                         and self.finish_straight_frames >= 3
@@ -906,7 +937,9 @@ class LineFollowNode(Node):
                     except ValueError as error:
                         self.return_fault = reason = str(error)
                         v = w = 0.
-                if self.return_finish is not None:
+                if self.return_fault is not None:
+                    v = w = 0.
+                elif self.return_finish is not None:
                     v, w, reason = self.visual_finish_command(self.latest_odom['pose'], dt)
                 elif self.route_visual_finish and self.return_camera_stop_enabled():
                     feedback = self.return_visual_feedback()
@@ -932,7 +965,8 @@ class LineFollowNode(Node):
         state = reason if self.enabled else 'disabled'
         moving = self.enabled and reason in ('reverse_route_tracking', 'reverse_visual_finish_tracking', 'reverse_visual_finish_aligning')
         if self.enabled and self.return_camera_stop_enabled() and not (dock_active and self.return_finish is not None):
-            if self.marker_gate.arrived and reason != 'reverse_route_complete' and self.return_finish is None:
+            if (self.marker_gate.arrived and self.return_fault is None
+                    and reason != 'reverse_route_complete' and self.return_finish is None):
                 state, moving = 'stop_marker_intermediate', False
             elif moving and reason != 'reverse_visual_finish_aligning':
                 if (self.return_finish is not None and not dock_active and self.return_tracker is not None
@@ -1101,13 +1135,14 @@ class LineFollowNode(Node):
 
     @staticmethod
     def detect_marker_frame(request):
-        message, points, config, reference, shape, submitted_at, upstream_age_ms, tracker_ms = request
+        message, points, config, reference, shape, submitted_at, upstream_age_ms, tracker_ms, tracked_y = request
         started = time.monotonic()
         mask = CvBridge().imgmsg_to_cv2(message, desired_encoding='mono8')
         if shape is not None and mask.shape != shape:
             raise ValueError('stop mask resolution mismatch')
         diagnostics = {}
-        candidates = detect_stop_markers(mask, points, config, reference, diagnostics=diagnostics)
+        candidates = detect_stop_markers(mask, points, config, reference,
+                                         diagnostics=diagnostics, tracked_y=tracked_y)
         diagnostics['upstream_age_ms'] = upstream_age_ms
         diagnostics['tracker_processing_ms'] = tracker_ms
         diagnostics['worker_wait_ms'] = round((started-submitted_at)*1000, 1)
@@ -1129,10 +1164,16 @@ class LineFollowNode(Node):
         # 不占用后台槽处理已过期的源图；过期结果仍由原来的新鲜度检查拦截。
         if not -100. <= upstream_age_ms <= self.input_timeout*1000:
             return
+        gate = self.marker_gate
+        tracked_y = None
+        if (self.config.drive_direction == 'forward' and not gate.arrived
+                and gate.marker is not None and gate.confirmations >= self.config.stop_marker_average_frames):
+            tracked_y = gate.marker['y']
         self.marker_worker.submit((message, list(self.path_points), self.config,
-                                   copy.deepcopy(self.marker_gate.reference_marker), shape,
+                                   copy.deepcopy(gate.reference_marker), shape,
                                    time.monotonic(), upstream_age_ms,
-                                   self.status.get('processing_ms') if isinstance(self.status, dict) else None))
+                                   self.status.get('processing_ms') if isinstance(self.status, dict) else None,
+                                   tracked_y))
 
     def collect_marker_result(self):
         result = self.marker_worker.take()
@@ -1166,8 +1207,19 @@ class LineFollowNode(Node):
         diagnostics['result_age_ms'] = round(age*1000, 1)
         self.marker_candidates, self.stop_detection = candidates, diagnostics
         if self.return_camera_stop_enabled():
-            self.marker_candidates = [dict(marker, kind='final' if self.finish_marker_is_final() else 'intermediate')
-                                      for marker in candidates]
+            if self.station_return_active:
+                # Leave the departure bar to the startup filter, then only
+                # admit candidates near the middle bar confirmed on the outbound leg.
+                at_departure = self.return_tracker is None or self.return_tracker.progress < .02
+                near_middle = self.return_tracker is not None and -.15 <= self.saved_middle_error() <= .35
+                self.marker_candidates = [dict(marker, kind='intermediate') for marker in candidates
+                                          if at_departure or near_middle]
+            else:
+                final = self.finish_marker_is_final()
+                self.marker_candidates = [
+                    dict(marker, kind='final' if final else 'intermediate') for marker in candidates
+                    if final or not self.config.reverse_skip_intermediate_markers
+                ]
         if self.enabled and not self.start_alignment_active:
             self.marker_gate.observe(self.marker_candidates, height, self.config,
                                      start_alignment=False,
@@ -1419,15 +1471,33 @@ class LineFollowNode(Node):
             self.route_saved_finished = finished
 
     def on_resume_marker(self, _message):
-        if (self.enabled and self.config.stop_marker_enabled and self.blocked_reason(time.monotonic(), check_enabled=False) is None
-                and self.marker_gate.resume(self.config)):
-            if self.recorder is not None:
-                self.recorder.finished = False
-                self.flush_route(wait=True)  # 在继续发运动指令前撤销暂停快照，不能把行驶中路线用于倒车。
-            self.steering_guard.reset()
-            self.get_logger().info('收到新的继续消息：离开途中停止点，继续循迹')
-        else:
-            self.get_logger().info('忽略继续消息：尚未停在途中站点，或当前输入/底盘不可用')
+        reason = self.resume_station()
+        if reason is not None:
+            self.get_logger().info('忽略继续消息：'+reason)
+
+    def on_resume_station(self, _request, response):
+        reason = self.resume_station()
+        response.success = reason is None
+        response.message = reason or '已确认解除中途站停车锁定'
+        return response
+
+    def resume_station(self):
+        if not self.enabled or not self.config.stop_marker_enabled:
+            return '循迹或停止线检测未启用'
+        reason = self.blocked_reason(time.monotonic(), check_enabled=False)
+        if reason is not None:
+            return reason
+        if not self.marker_gate.resume(self.config):
+            return ('中途横线暂未重新识别' if self.marker_gate.arrived and self.marker_gate.missing
+                    else '当前未锁定在中途站')
+        if self.recorder is not None:
+            self.recorder.finished = False
+            self.flush_route(wait=True)  # 在继续发运动指令前撤销暂停快照，不能把行驶中路线用于倒车。
+            if self.recorder.fault is not None:
+                return self.recorder.fault
+        self.steering_guard.reset()
+        self.get_logger().info('已确认离开途中停止点，继续循迹')
+        return None
 
     def on_exposure_status(self, message):
         try:
@@ -1487,6 +1557,7 @@ class LineFollowNode(Node):
             except (OSError, ValueError, KeyError) as error:
                 return SetParametersResult(successful=False, reason='standard_route_start: '+str(error))
             self.standard_document, self.standard_follower, self.standard_fault = document, tracker, None
+            self.saved_middle = None
             self.standard_finish = None
             self.standard_visual_loss = None
             self.standard_navigator = None
@@ -1538,11 +1609,15 @@ class LineFollowNode(Node):
             self.start_aligner.reset()
             self.start_alignment_state = 'inactive'
             self.station_forward_active = False
+            self.station_return_active = False
         if (candidate.drive_direction == 'reverse' and
                 (not self.enabled and enabled or candidate.drive_direction != self.config.drive_direction)
                 and not resuming_reverse):
             self.flush_route(wait=True)
-            self.load_return_route()
+            if segment == 'return_saved':
+                self.load_return_route(self.standard_document)
+            else:
+                self.load_return_route()
         marker_was_enabled = self.config.stop_marker_enabled
         self.config = candidate
         self.start_aligner.config = candidate
@@ -1562,10 +1637,13 @@ class LineFollowNode(Node):
             self.return_camera_stamp = -1
         if enabled and not self.enabled:
             self.station_forward_active = resuming_forward
+            self.station_return_active = segment == 'return_saved'
             self.station_segment_pending = ''
             self.departure.reset()
             self.marker_gate.reset()
             self.station_run_events = []
+            if resuming_forward or resuming_reverse or segment == 'return_saved':
+                self.marker_gate.complete_start_alignment(candidate, self.station_departure_marker)
             if self.start_alignment_active:
                 self.marker_gate.reset(allow_start_marker=False)
         if enabled != self.enabled or updates.keys() & {
@@ -1588,8 +1666,14 @@ class LineFollowNode(Node):
         if abs(odom['v']) > .005 or abs(odom['vy']) > .005 or abs(odom['w']) > .015:
             response.success, response.message = False, '换向前底盘必须停稳'
             return response
-        if segment == 'station':
+        from_forward = self.config.drive_direction == 'forward'
+        if segment in ('station', 'return_saved'):
             valid = self.config.drive_direction == 'forward' and self.marker_gate.arrived and self.marker_gate.latched_kind == 'final'
+            if segment == 'return_saved':
+                valid = valid and self.saved_middle is not None
+        elif from_forward:
+            valid = (self.marker_gate.arrived and self.marker_gate.latched_kind == 'intermediate'
+                     and self.standard_fault is None)
         else:
             valid = (self.config.drive_direction == 'reverse' and self.return_tracker is not None
                      and self.marker_gate.arrived and self.marker_gate.latched_kind == 'intermediate'
@@ -1597,9 +1681,9 @@ class LineFollowNode(Node):
         if not valid:
             response.success, response.message = False, '当前不在本轮已确认的终点/中途横线，不能切换任务路线'
             return response
-        if segment == 'forward':
+        if segment == 'forward' or (segment == 'home' and from_forward):
             tracker = self.standard_follower.tracker
-            progress = tracker.arc[-1]-self.return_tracker.progress
+            progress = tracker.progress if from_forward else tracker.arc[-1]-self.return_tracker.progress
             if (not 0 <= progress <= tracker.arc[-1]
                     or math.dist(tracker.at(progress), odom['pose'][:2]) > tracker.config.max_tracking_error):
                 response.success, response.message = False, '中途位置与原前进路线不一致，禁止重新锚定路线'
@@ -1609,6 +1693,20 @@ class LineFollowNode(Node):
             tracker.arrived = False
             tracker.diagnostics = dict(remaining_m=tracker.arc[-1]-progress, progress_m=progress)
             self.standard_finish = self.standard_visual_loss = self.standard_navigator = self.standard_fault = None
+            if from_forward:
+                self.saved_middle = (progress, tuple(odom['pose'][:2]))
+            if segment == 'home':
+                self.load_return_route(self.standard_document)
+                route = self.standard_document
+                yaw = self.standard_follower.anchor[2]+wrap(route['points'][-1][2]-route['points'][0][2])
+                anchor = (*tracker.points[-1], yaw)
+                reverse = ReverseRouteFollower(route, anchor,
+                    replace(self.route_config, lookahead=self.reverse_route_lookahead,
+                            max_curvature=self.reverse_route_max_curvature))
+                reverse.progress = reverse.travel = reverse.arc[-1]-progress
+                reverse.previous = tuple(odom['pose'][:2])
+                self.return_tracker = reverse
+        self.station_departure_marker = getattr(self.marker_gate, 'marker', None)
         self.station_segment_pending = segment
         self.station_segment_pose = tuple(odom['pose'])
         response.success, response.message = True, '已保留本轮路线准备站点段：'+segment
@@ -1698,6 +1796,12 @@ class LineFollowNode(Node):
                                 f'{reason}; route={self.return_route_filename()}; detail={self.route_load_error}')
             return response
         reason = self.blocked_reason(time.monotonic(), check_enabled=False)
+        if self.marker_gate.arrived and (self.enabled or (
+                self.standard_follower is not None and self.marker_gate.latched_kind == 'intermediate')):
+            state = self.marker_gate.state(self.config)
+            response.success = reason is None and state == 'stopped_intermediate' and not self.marker_gate.missing
+            response.message = str(reason or ('stop_marker_missing' if self.marker_gate.missing else state))
+            return response
         if reason is None and self.navigation_mode == 'replay' and not self.start_alignment_required(self.config):
             try:
                 self.read_standard()
@@ -2363,6 +2467,9 @@ class LineFollowNode(Node):
                                 f'; mean_frames={len(gate.samples)}/{self.config.stop_marker_average_frames}'
                                 f'; tolerance=[-{self.config.stop_marker_overshoot_tolerance_ratio*gate.height:.2f},'
                                 f'+{self.config.stop_marker_position_tolerance_ratio*gate.height:.2f}]px')
+            if reason in ('stop_marker_missing_approaching', 'stop_marker_missing'):
+                position += (f'; stop_candidates={len(self.marker_candidates)}'
+                             f'; stop_rejected={self.stop_detection.get("rejected", {})}')
             if reason in ('no_forward_line', 'insufficient_forward_span', 'insufficient_rows'):
                 span = (max(p[1] for p in self.path_points)-min(p[1] for p in self.path_points)
                         if self.path_points else 0.)

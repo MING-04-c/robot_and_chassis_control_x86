@@ -8,6 +8,7 @@ import pytest
 import yaml
 from launch import LaunchContext
 from masc_chassis_msgs.msg import BmsStatus, CommStatus
+from nav_msgs.msg import Odometry
 
 from robot_task_control.camera_detection_oline import CameraDetectionOline
 from robot_task_control.camera_detection_task import CameraDetectionTask
@@ -16,6 +17,116 @@ from robot_task_control.task_modes import mode_config
 from robot_task_control.workflow_controller import WorkflowController
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def follow_harness(state, stamp=100.):
+    """Exercise the workflow branch without a ROS node, sockets or commands."""
+    node = SimpleNamespace(
+        use_velocity_mux=True, phase='follow_tracking', follow_status=state,
+        follow_status_time=stamp, follow_last_tick=99.9, follow_tracking_seconds=1.,
+        follow_last_tracking=100., follow_boundary_since=None,
+        follow_station_confirm_since=None, follow_resume_sent=0., station_rearmed=True,
+        follow_resume_publisher=Mock(), begin_station=Mock(), request_bool=Mock(),
+        fail_workflow=Mock(), get_logger=Mock(return_value=Mock()),
+        follow_enable_client=Mock(), checked_bool=Mock(),
+        follow_intermediate_since=None, wheel_odom=Odometry(), wheel_odom_received=100.)
+    refresh_station_feedback(node, 100.)
+    node.follow_status_time = stamp
+    node.intermediate_stop_ready = lambda step, now: WorkflowController.intermediate_stop_ready(node, step, now)
+    return node
+
+
+def refresh_station_feedback(node, now):
+    node.wheel_odom_received = node.follow_status_time = now
+    node.wheel_odom.header.stamp.sec = int(now)
+    node.wheel_odom.header.stamp.nanosec = int((now-int(now))*1e9)
+    node.get_clock = lambda: SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=int(now*1e9)))
+
+
+@pytest.mark.parametrize('direction', ['forward', 'reverse'])
+def test_intermediate_dwell_waits_five_stationary_seconds_before_resume(direction):
+    node = follow_harness('stop_marker_intermediate')
+    step = dict(drive_direction=direction, skip_intermediate_markers=True,
+                intermediate_stop_seconds=5., until_untrusted=True, require_final_marker=True)
+    for now in (100., 101., 104.99):
+        refresh_station_feedback(node, now)
+        with patch('robot_task_control.workflow_controller.monotonic', return_value=now):
+            WorkflowController.advance_line_follow(node, step)
+        node.follow_resume_publisher.publish.assert_not_called()
+    refresh_station_feedback(node, 105.)
+    with patch('robot_task_control.workflow_controller.monotonic', return_value=105.):
+        WorkflowController.advance_line_follow(node, step)
+    node.follow_resume_publisher.publish.assert_called_once()
+    node.request_bool.assert_not_called()
+
+
+@pytest.mark.parametrize('bad', ['moving', 'stale_receipt', 'stale_source', 'nan'])
+def test_dwell_resets_on_motion_or_unusable_odometry(bad):
+    node = follow_harness('stop_marker_intermediate')
+    step = dict(intermediate_stop_seconds=5.)
+    assert not node.intermediate_stop_ready(step, 100.)
+    refresh_station_feedback(node, 104.)
+    if bad == 'moving':
+        node.wheel_odom.twist.twist.linear.x = .1
+    elif bad == 'nan':
+        node.wheel_odom.twist.twist.angular.z = float('nan')
+    elif bad == 'stale_receipt':
+        node.wheel_odom_received = 103.
+    else:
+        node.wheel_odom.header.stamp.sec = 102
+    assert not node.intermediate_stop_ready(step, 104.)
+    assert node.follow_intermediate_since is None
+    node.wheel_odom = Odometry()
+    refresh_station_feedback(node, 105.)
+    assert not node.intermediate_stop_ready(step, 105.)
+    refresh_station_feedback(node, 109.99)
+    assert not node.intermediate_stop_ready(step, 109.99)
+    refresh_station_feedback(node, 110.)
+    assert node.intermediate_stop_ready(step, 110.)
+
+
+@pytest.mark.parametrize('direction', ['forward', 'reverse'])
+def test_confirmed_intermediate_automatically_continues_without_finishing_leg(direction):
+    node = follow_harness('stop_marker_intermediate')
+    step = dict(drive_direction=direction, skip_intermediate_markers=True,
+                finish_at_first_marker=False, until_untrusted=True, require_final_marker=True)
+    with patch('robot_task_control.workflow_controller.monotonic', return_value=100.):
+        WorkflowController.advance_line_follow(node, step)
+    node.follow_resume_publisher.publish.assert_called_once()
+    node.request_bool.assert_not_called()
+    node.fail_workflow.assert_not_called()
+    assert node.phase == 'follow_tracking'
+    with patch('robot_task_control.workflow_controller.monotonic', return_value=100.2):
+        WorkflowController.advance_line_follow(node, step)
+    assert node.follow_resume_publisher.publish.call_count == 1  # Rate-limited requests.
+
+
+@pytest.mark.parametrize('state,stamp', [
+    ('stop_marker_unknown', 100.), ('stop_marker_missing', 100.),
+    ('stop_marker_settling', 100.), ('stop_marker_intermediate', 98.),
+])
+def test_uncertain_missing_or_stale_station_never_automatically_continues(state, stamp):
+    node = follow_harness(state, stamp)
+    step = dict(drive_direction='forward', skip_intermediate_markers=True,
+                until_untrusted=True, require_final_marker=True)
+    with patch('robot_task_control.workflow_controller.monotonic', return_value=100.):
+        WorkflowController.advance_line_follow(node, step)
+    node.follow_resume_publisher.publish.assert_not_called()
+    node.request_bool.assert_not_called()
+
+
+@pytest.mark.parametrize('state,direction', [
+    ('stop_marker_final', 'forward'), ('reverse_route_complete', 'reverse')])
+def test_only_confirmed_terminal_or_return_completion_disables_following(state, direction):
+    node = follow_harness(state)
+    step = dict(drive_direction=direction, skip_intermediate_markers=True,
+                until_untrusted=True, require_final_marker=True)
+    with patch('robot_task_control.workflow_controller.monotonic', return_value=100.):
+        WorkflowController.advance_line_follow(node, step)
+    node.follow_resume_publisher.publish.assert_not_called()
+    node.request_bool.assert_called_once()
+    assert node.request_bool.call_args.args[1] is False
+    assert node.phase == 'follow_disable_pending'
 
 
 @pytest.mark.parametrize('mode', ['local', 'online'])
@@ -45,9 +156,83 @@ def test_modes_keep_shared_protection_and_select_only_requested_steps(tmp_path, 
                 assert flow['steps'][index-1]['posture'] == 'travel'
         if profile == 'line':
             assert set(actions) == {'wait_chassis_stopped', 'arm_posture', 'line_follow'}
+            legs = [step for step in flow['steps'] if step['action'] == 'line_follow']
+            assert legs[0]['drive_direction'] == 'forward'
+            assert legs[0]['finish_at_first_marker'] is False
+            assert legs[0]['skip_intermediate_markers'] is True
+            assert legs[0]['intermediate_stop_seconds'] == 5.
+            assert legs[0]['require_final_marker'] is True
+            assert legs[1]['drive_direction'] == 'reverse'
+            assert legs[1]['skip_intermediate_markers'] is True
+            assert legs[1]['intermediate_stop_seconds'] == 5.
+            assert legs[1]['return_to_start'] is True
+        elif mode == 'local':
+            legs = [step for step in flow['steps'] if step['action'] == 'line_follow']
+            assert legs[0]['service_intermediate_stations'] and legs[0]['auto_continue_station']
+            assert legs[0]['finish_at_first_marker'] is False
+            assert legs[1]['reverse_skip_intermediate_markers'] and legs[1]['return_to_start']
+            assert actions.count('final_capture') == 1
+            assert 'camera_detection' not in actions
+            stationed = [step['action'] for step in flow['station_steps']]
+            assert stationed[0] == 'wait_chassis_stopped'
+            assert stationed.count('camera_detection') == 1
+            assert stationed.count('arm_move') == 5
+            assert 'line_follow' not in stationed
         else:
             assert config['workflow']['steps'] == original['workflow']['steps']
     assert original['camera_detection_task']['ros__parameters']['target_source'] == 'local'
+
+
+def test_local_station_continues_only_after_travel_camera_and_fresh_stop():
+    node = follow_harness('stop_marker_intermediate')
+    node.phase = 'ready'
+    node.station_context = {'step': {'auto_continue_station': True}}
+    node.advance_arm_posture = Mock()
+    node.prepare_step_camera = Mock(side_effect=[False, True])
+    node.mux_enable_client, node.on_station_released = Mock(), Mock()
+    node.station_resume_client, node.add_callback, node.on_station_marker_released = Mock(), Mock(), Mock()
+    WorkflowController.advance_station_continue(node)
+    node.advance_arm_posture.assert_called_once_with('travel', next_phase='station_resume_camera')
+    node.request_bool.assert_not_called()
+    node.phase = 'station_resume_camera'
+    WorkflowController.advance_station_continue(node)
+    node.request_bool.assert_not_called()
+    with patch('robot_task_control.workflow_controller.monotonic', return_value=102.):
+        WorkflowController.advance_station_continue(node)
+        assert node.phase == 'station_resume_marker'
+        WorkflowController.advance_station_continue(node)
+        node.station_resume_client.call_async.assert_not_called()
+        refresh_station_feedback(node, 102.)
+        WorkflowController.advance_station_continue(node)
+        node.add_callback.assert_called_once_with(node.station_resume_client.call_async.return_value,
+                                                  node.on_station_marker_released)
+        node.request_bool.assert_not_called()
+        WorkflowController.on_station_marker_released(node, Mock(result=Mock(
+            return_value=SimpleNamespace(success=False, message='camera_timeout'))))
+        WorkflowController.advance_station_continue(node)
+        assert node.station_resume_client.call_async.call_count == 1
+
+    with patch('robot_task_control.workflow_controller.monotonic', return_value=103.):
+        refresh_station_feedback(node, 103.)
+        WorkflowController.advance_station_continue(node)
+        assert node.station_resume_client.call_async.call_count == 2
+        node.request_bool.assert_not_called()
+        WorkflowController.on_station_marker_released(node, Mock(result=Mock(
+            return_value=SimpleNamespace(success=True, message='released'))))
+        WorkflowController.advance_station_continue(node)
+    node.request_bool.assert_called_once_with(node.mux_enable_client, True, node.on_station_released)
+
+
+def test_local_station_resume_timeout_leaves_mux_locked():
+    node = follow_harness('stop_marker_intermediate')
+    node.phase = 'station_resume_marker_pending'
+    node.station_context = {'step': {'auto_continue_station': True}}
+    node.station_resume_deadline = 105.
+    node.station_resume_detail = 'camera_timeout'
+    with patch('robot_task_control.workflow_controller.monotonic', return_value=105.):
+        WorkflowController.advance_station_continue(node)
+    node.fail_workflow.assert_called_once_with('中途站恢复循迹超时，底盘保持停车：camera_timeout')
+    node.request_bool.assert_not_called()
 
 
 @pytest.mark.parametrize('mode', ['local', 'online'])

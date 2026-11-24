@@ -1,7 +1,12 @@
 """倒车充电末段：横线定位、先摆正回中、有限直线接近；单位米/弧度。"""
 import math
 from dataclasses import replace
-from reverse_visual import AlignmentSequencer, strafe_command
+from reverse_visual import AlignmentSequencer, aligned, strafe_command
+
+
+LINE_LOSS_MAX_DISTANCE = .02
+LINE_LOSS_MAX_SECONDS = 2.
+LINE_LOSS_MAX_SPEED = .012
 
 
 class ChargingDock:
@@ -22,12 +27,17 @@ class ChargingDock:
         self.done = False
         self.last_stamp = None
         self.last_direction = 0
+        self.last_aligned_frame = None
+        self.last_command_at = None
+        self.line_loss_active = False
+        self.line_loss_travel = self.line_loss_time = 0.
 
     def fail(self, reason):
         self.fault = self.state = 'charging_dock_'+reason
         return 0., 0., 0., self.fault
 
-    def command(self, pose, feedback, stamp, now, config, stopped, marker_arrived, marker_error):
+    def command(self, pose, feedback, stamp, now, config, stopped, marker_arrived, marker_error,
+                *, allow_line_loss_creep=False):
         """输入实际里程计、同帧近端线、横线平均误差；输出vx/vy/w及状态。"""
         if self.fault:
             return 0., 0., 0., self.fault
@@ -35,6 +45,10 @@ class ChargingDock:
             self.started, self.anchor, self.previous = now, tuple(pose[:2]), tuple(pose[:2])
         step = math.dist(pose[:2], self.previous)
         self.travel += step
+        if self.line_loss_active:
+            self.line_loss_travel += step
+            self.line_loss_time += now-self.last_command_at
+        self.last_command_at = now
         if self.last_direction == 1:
             self.forward_travel += step
         if self.forward_travel > .05+1e-6:
@@ -51,7 +65,23 @@ class ChargingDock:
             if now-self.marker_at > 30.:
                 return self.fail('charge_not_detected')
         if feedback is None:
-            return self.fail('line_unavailable')
+            speed = min(LINE_LOSS_MAX_SPEED, config.stop_marker_creep_speed,
+                        config.forward_speed, config.reverse_max_speed)
+            if (not allow_line_loss_creep or speed <= .01 or self.last_direction != -1
+                    or self.state not in ('straight_approach', 'charge_search', 'line_loss_creep')
+                    or self.last_aligned_frame is None):
+                return self.fail('line_unavailable')
+            aligned_at, aligned_after_marker = self.last_aligned_frame
+            if aligned_after_marker != marker_arrived or (not self.line_loss_active and now-aligned_at > .5):
+                return self.fail('line_unavailable')
+            if self.line_loss_travel >= LINE_LOSS_MAX_DISTANCE or self.line_loss_time >= LINE_LOSS_MAX_SECONDS:
+                return self.fail('line_loss_creep_limit')
+            self.line_loss_active = True
+            self.state = 'line_loss_creep'
+            return -speed, 0., 0., 'reverse_visual_finish_tracking'
+        self.line_loss_active = False
+        fresh_frame = stamp is not None and stamp != self.last_stamp
+        self.last_stamp = stamp
         error = abs(feedback['lateral_error_m'] if feedback.get('metric') else feedback['error_normalized'])
         if error > (.10 if feedback.get('metric') else .35) or abs(feedback['near_heading_rad']) > math.radians(35.):
             return self.fail('alignment_out_of_range')
@@ -90,6 +120,11 @@ class ChargingDock:
             return 0., 0., 0., 'reverse_visual_finish_aligning'
         self.last_direction = -1
         self.state = 'charge_search' if marker_arrived else 'straight_approach'
+        if aligned(feedback, alignment_route):
+            if fresh_frame:
+                self.last_aligned_frame = now, marker_arrived
+        else:
+            self.last_aligned_frame = None
         speed = creep_speed if marker_arrived or marker_error is not None else min(.02, speed_limit)
         return -speed, 0., 0., 'reverse_visual_finish_tracking'
 
@@ -97,5 +132,6 @@ class ChargingDock:
         return dict(state=self.state, fault=self.fault, charged=self.done,
                     search_limit_m=self.limit, marker_reached=self.marker_anchor is not None,
                     marker_search_travel_m=(self.travel-self.marker_travel if self.marker_anchor is not None else 0.),
+                    line_loss_travel_m=self.line_loss_travel, line_loss_time_sec=self.line_loss_time,
                     lateral_limit_m=.10, uncalibrated_lateral_limit_half_width=.35,
                     goal_heading_deg=3., goal_lateral_m=.015, goal_lateral_half_width=.04)

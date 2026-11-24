@@ -1,16 +1,19 @@
 """Offline tests: no UPS access, ROS motion, service mutations or shutdown."""
 import json
+from io import BytesIO
 from pathlib import Path
+import re
 import struct
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, mock_open, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import modbus
 import power_loss_protection as guard
+from dashboard import Dashboard, make_handler
 
 
 def sample(backup=False):
@@ -81,6 +84,10 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaisesRegex(modbus.ProtocolError, "exception 2"):
             self.read(bytes.fromhex("00 01 00 00 00 03 01 83 02"), "modbus_tcp")
 
+    def test_tcp_exception_missing_code(self):
+        with self.assertRaisesRegex(modbus.ProtocolError, "Invalid Modbus exception length"):
+            self.read(bytes.fromhex("00 01 00 00 00 02 01 83"), "modbus_tcp")
+
     def test_slow_stream_has_one_deadline(self):
         sock = FakeSocket(b"abc")
         with patch.object(modbus.time, "monotonic", side_effect=[.1, .6]):
@@ -119,48 +126,131 @@ class ProtocolTests(unittest.TestCase):
 
 class DecisionTests(unittest.TestCase):
     def test_backup_confirm_and_latch(self):
-        d = guard.Decision(0, 3, 3)
+        d = guard.Decision(3, 3)
         self.assertIsNone(d.update(.2, sample(True)))
         self.assertIsNone(d.update(.4, sample(True)))
         self.assertEqual(d.update(.6, sample(True)), "UPS BACKUP confirmed")
         self.assertEqual(d.update(.8, sample()), "UPS BACKUP confirmed")
 
     def test_transient_recovery(self):
-        d = guard.Decision(0, 3, 3)
+        d = guard.Decision(3, 3)
         d.update(.2, sample(True))
         d.update(.4, sample())
         d.update(.6, sample(True))
         self.assertIsNone(d.update(.8, sample(True)))
 
     def test_error_breaks_confirmation(self):
-        d = guard.Decision(0, 3, 3)
+        d = guard.Decision(3, 3)
         d.update(.2, sample(True))
         d.update(.4, sample(True))
         d.update(.6)
         self.assertIsNone(d.update(.8, sample(True)))
 
-    def test_no_data_from_startup(self):
-        d = guard.Decision(0, 3, 3)
-        self.assertIsNone(d.update(2.9))
-        self.assertEqual(d.update(3.), "UPS communication unavailable")
+    def test_no_data_before_or_after_first_reply_does_not_latch(self):
+        d = guard.Decision(3, 1.5)
+        self.assertIsNone(d.update(1.5))
+        self.assertIsNone(d.update(60.))
+        self.assertIsNone(d.update(60.5, sample()))
+        self.assertIsNone(d.update(61.5))
+        self.assertIsNone(d.update(62.))
+        self.assertIsNone(d.update(180.))
+        self.assertIsNone(d.update(180.5, sample()))
 
-    def test_late_good_frame_does_not_hide_gap(self):
-        d = guard.Decision(0, 3, 3)
-        self.assertEqual(d.update(3.1, sample()), "UPS communication unavailable")
+    def test_first_valid_frame_can_report_backup(self):
+        d = guard.Decision(3, 1.5)
+        self.assertIsNone(d.update(60.))
+        self.assertIsNone(d.update(60.5, sample(True)))
+        self.assertIsNone(d.update(61., sample(True)))
+        self.assertEqual(d.update(61.5, sample(True)), "UPS BACKUP confirmed")
 
-    def test_configured_loss_threshold_is_one_and_half_seconds(self):
+    def test_gap_breaks_backup_confirmation(self):
+        d = guard.Decision(3, 1.5)
+        d.update(0., sample(True))
+        d.update(.5, sample(True))
+        self.assertIsNone(d.update(2., sample(True)))
+        self.assertIsNone(d.update(2.5, sample(True)))
+        self.assertEqual(d.update(3., sample(True)), "UPS BACKUP confirmed")
+
+    def test_configured_data_freshness_is_one_and_half_seconds(self):
         for filename in ("config.json", "config.example.json"):
             config = guard.load_config(ROOT/filename)
             self.assertEqual(config["communication_loss_seconds"], 1.5)
-            d = guard.Decision(0, config["confirm_count"], config["communication_loss_seconds"])
-            d.update(.5, sample())
-            self.assertIsNone(d.update(1.))
-            self.assertIsNone(d.update(1.5))
-            self.assertEqual(d.update(2.), "UPS communication unavailable")
 
     def test_standby_immediate(self):
-        d = guard.Decision(0, 3, 3)
+        d = guard.Decision(3, 3)
         self.assertEqual(d.update(.1, dict(main=False, backup=False, status=4)), "UPS output state unsafe")
+
+    def test_three_seconds_requires_one_uninterrupted_status(self):
+        d = guard.Decision(3, 1.5, 3.)
+        standby = dict(main=False, backup=False, status=4)
+        waiting = dict(main=False, backup=False, status=8)
+        for now, report in ((0., standby), (1., standby), (2., waiting), (3., waiting),
+                            (4., None), (4.5, sample(True)), (5., sample(True)),
+                            (6., sample(True)), (7., sample(True)), (7.49, sample(True))):
+            self.assertIsNone(d.update(now, report))
+        self.assertEqual(d.update(7.5, sample(True)), "UPS BACKUP confirmed")
+
+
+class DashboardTests(unittest.TestCase):
+    def setUp(self):
+        self.config = guard.load_config(ROOT/'config.json')
+        self.dashboard = Dashboard(self.config)
+
+    def test_http_switch_validates_origin_and_requires_fresh_main(self):
+        handler = make_handler(self.dashboard, 8765)
+
+        def request(method, path, headers=''):
+            response = BytesIO()
+            request_data = f'{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:8765\r\n{headers}\r\n'
+            connection = Mock()
+            connection.makefile.return_value = BytesIO(request_data.encode())
+            connection.sendall.side_effect = response.write
+            handler(connection, ('127.0.0.1', 1234), None)
+            return response.getvalue().decode()
+
+        page = request('GET', '/')
+        self.assertIn('电容电压', page)
+        self.assertIn('script-src', page)
+        token = re.search(r'<script nonce="([0-9a-f]+)">', page)[1]
+        self.assertIn('403 Forbidden', request('POST', '/api/enable'))
+        headers = f'Origin: http://127.0.0.1:8765\r\nX-Dashboard-Token: {token}\r\n'
+        self.assertIn('409 Conflict', request('POST', '/api/enable', headers))
+        self.dashboard.telemetry = sample()
+        self.dashboard.last_sample = guard.time.monotonic()
+        self.assertTrue(self.dashboard.state()['can_enable'])
+        self.assertIn('200 OK', request('POST', '/api/enable', headers))
+        self.assertTrue(self.dashboard.armed)
+        self.assertIn('200 OK', request('POST', '/api/shield', headers))
+        self.assertFalse(self.dashboard.armed)
+
+    def test_monitor_shields_at_boot_and_times_enabled_shutdown_from_fresh_samples(self):
+        now = 0.
+        main = dict(sample(), fault=0)
+        backup = dict(sample(True), fault=0)
+        readings = iter([(0., backup), (1., backup), (2., backup), (3., backup),
+                         (4., main), (4.5, 'enable'), (5., backup), (6., backup),
+                         (7., backup), (8., backup)])
+
+        def read(_config):
+            nonlocal now
+            now, report = next(readings)
+            if report == 'enable':
+                self.dashboard.set_armed(True)
+                return main
+            return report
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.config.update(latch_file=str(Path(tmp)/'latch.json'), ready_file=str(Path(tmp)/'ready.json'))
+            with patch("builtins.open", mock_open()), patch.object(guard.fcntl, "flock"), \
+                    patch.object(guard.os, "geteuid", return_value=0), \
+                    patch.object(guard.time, "monotonic", side_effect=lambda: now), \
+                    patch.object(guard.time, "sleep"), patch.object(guard, "read_sample", side_effect=read), \
+                    patch.object(guard, "shutdown") as shutdown, self.assertLogs(guard.LOG) as logs:
+                guard.monitor(self.config, self.dashboard)
+            shutdown.assert_called_once_with(self.config, 'UPS BACKUP confirmed')
+        self.assertEqual(now, 8.)
+        self.assertTrue(self.dashboard.state()['committed'])
+        self.assertTrue(any('SHUTDOWN SHIELDED' in line for line in logs.output))
 
 
 class ShutdownTests(unittest.TestCase):
@@ -172,6 +262,32 @@ class ShutdownTests(unittest.TestCase):
             guard.shutdown(self.c, "test")
             run.assert_not_called()
             write.assert_not_called()
+
+    def test_armed_monitor_retries_and_clears_legacy_communication_latch(self):
+        self.c["mode"] = "armed"
+        with tempfile.TemporaryDirectory() as tmp:
+            latch = Path(tmp)/"shutdown.json"
+            ready = Path(tmp)/"ready.json"
+            self.c.update(latch_file=str(latch), ready_file=str(ready))
+            boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+            latch.write_text(json.dumps(dict(reason="UPS communication unavailable", boot_id=boot_id)))
+            main = dict(sample(), fault=0)
+            readings = [TimeoutError(), main, modbus.ProtocolError("invalid reply"), TimeoutError(), main,
+                        KeyboardInterrupt()]
+            with patch("builtins.open", mock_open()), patch.object(guard.fcntl, "flock"), \
+                    patch.object(guard.os, "geteuid", return_value=0), \
+                    patch.object(guard.time, "sleep") as sleep, \
+                    patch.object(guard, "read_sample", side_effect=readings) as read, \
+                    patch.object(guard, "shutdown") as shutdown, self.assertLogs(guard.LOG) as logs:
+                with self.assertRaises(KeyboardInterrupt):
+                    guard.monitor(self.c)
+            shutdown.assert_not_called()
+            self.assertFalse(latch.exists())
+            self.assertTrue(json.loads(ready.read_text())["main"])
+            self.assertEqual(read.call_count, len(readings))
+            self.assertEqual(sleep.call_count, len(readings)-1)
+            self.assertEqual(sum("UPS communication unavailable; retrying" in log for log in logs.output), 2)
+            self.assertEqual(sum("UPS communication restored" in log for log in logs.output), 2)
 
     def test_formal_entry_uses_armed_production_config(self):
         with patch.object(sys, "argv", ["guard", "run"]), \

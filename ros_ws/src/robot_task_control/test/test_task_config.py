@@ -21,6 +21,17 @@ STATION_CONFIG = ROOT/'config/diagnostics/arrival_detect.yaml'
 CAPTURE_CONFIG = ROOT/'config/diagnostics/capture_detect.yaml'
 
 
+def test_default_route_uses_workspace_copy_of_selected_standard():
+    from robot_task_control.standard_route import inspect_standard
+    _, data = load_task_config(CONFIG)
+    routes = ROOT.parents[1]/'routes'
+    selected = Path(data['system']['standard_route_file'])
+    assert selected == routes/'standards/route_01/standard_route.json'
+    document = json.loads(selected.read_text())
+    assert inspect_standard(document)['accepted']
+    assert document['standard_route']['schema'] == 'robot_standard_route_v1'
+
+
 def recipe(tmp_path, mutate=None):
     data = yaml.safe_load(CONFIG.read_text())
     route = tmp_path/'route.json'
@@ -61,7 +72,10 @@ def test_production_workflow_preserves_sequence_pose_and_route_mode():
     ]
     moves = [s for s in flow['steps'] if s['action'] == 'line_follow']
     assert [s['drive_direction'] for s in moves] == ['forward', 'reverse']
-    assert moves[0]['finish_at_first_marker'] and moves[1]['return_to_start']
+    assert moves[0]['finish_at_first_marker'] is True
+    assert not moves[0].get('skip_intermediate_markers', False)
+    assert all('intermediate_stop_seconds' not in step for step in moves)
+    assert moves[1]['return_to_start'] and moves[1]['skip_intermediate_markers']
     arm_moves = [s for s in flow['steps'] if s['action'] == 'arm_move']
     assert arm_moves[0]['target_pose']['position'] == [-.435, .254, .720]
     assert arm_moves[0]['target_pose']['orientation'] == [-90., 0., 45.]
@@ -110,8 +124,9 @@ def test_yaml_edits_reach_every_component(tmp_path):
     with patch.object(module, 'Node', side_effect=node), patch.object(module, 'IncludeLaunchDescription', side_effect=include):
         module.launch_setup(ctx)
     system = next(args for args in includes if 'workflow_file' in args)
-    assert system['workflow_file'] == str(path)
-    assert system['capture_config_file'] == str(path)
+    effective = Path(system['workflow_file'])
+    assert effective != path
+    assert system['capture_config_file'] == str(effective)
     assert system['line_follow_speed'] == '0.09'
     assert system['auto_start'] == 'false'
     assert system['line_camera_device'] == data['system']['line_camera_device']
@@ -119,14 +134,15 @@ def test_yaml_edits_reach_every_component(tmp_path):
     assert system['require_arm_ready'] == system['check_devices_on_startup'] == 'true'
     assert system['use_velocity_mux'] == system['launch_force_sensor'] == 'true'
     posture = nodes['arm_joint_postures'][0]
-    assert posture['postures_file'] == str(path) and posture['initial_settle_sec'] == .75
+    assert posture['postures_file'] == str(effective) and posture['initial_settle_sec'] == .75
     camera = nodes['camera_detection_task'][0]
-    assert camera['capture_config_file'] == str(path)
+    assert camera['capture_config_file'] == str(effective)
     assert camera['ready_stable_sec'] == .6 and camera['camera_points_mm'] == [1., 2., 3.]
     assert nodes['detect_controller'][-1]['hold_seconds'] == 4.
-    assert nodes['detect_controller'][-1]['joint_postures_file'] == str(path)
-    assert load_config(path)['robot_settle_sec'] == .8
-    flow = WorkflowController.load_workflow(path)
+    assert nodes['detect_controller'][-1]['joint_postures_file'] == str(effective)
+    assert load_config(effective)['robot_settle_sec'] == .8
+    flow = WorkflowController.load_workflow(effective)
+    effective.unlink()
     assert next(s for s in flow['steps'] if s['action'] == 'arm_move')['after_arrival_delay_sec'] == .7
     assert next(s for s in flow['steps'] if s['action'] == 'arm_posture')['step_timeout_sec'] == 123.
 
@@ -339,5 +355,8 @@ def test_only_one_production_line_task_remains():
     assert not list((ROOT/'config').glob('line_*.yaml'))
     assert (ROOT/'launch/robot_task.launch.py').is_file()
     assert not (ROOT/'archive').exists()
-    assert sorted(p.name for p in (ROOT/'config').glob('*.yaml')) == ['robot_task.yaml', 'robot_task_oline.yaml']
-    assert sorted(p.name for p in (ROOT/'launch').glob('*.launch.py')) == ['robot_task.launch.py', 'robot_task_oline.launch.py']
+    assert sorted(p.name for p in (ROOT/'config').glob('*.yaml')) == [
+        'robot_task.yaml', 'robot_task_oline.yaml', 'robot_task_station_cycle.yaml']
+    assert sorted(p.name for p in (ROOT/'launch').glob('*.launch.py')) == [
+        'record_route.launch.py', 'robot_task.launch.py', 'robot_task_oline.launch.py',
+        'robot_task_station_cycle.launch.py']

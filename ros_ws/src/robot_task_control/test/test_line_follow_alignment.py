@@ -71,6 +71,13 @@ class StartAlignmentWorkflowTests(unittest.TestCase):
             assert node.fail_workflow.called is should_fail
             self.assertEqual(node.follow_tracking_seconds, 3.)
 
+    def test_lost_stop_marker_reports_reacquisition_timeout(self):
+        node = self.workflow_state('stop_marker_missing')
+        node.follow_station_confirm_since = monotonic()-6.
+        WorkflowController.advance_line_follow(node, {
+            'seconds': 1., 'marker_confirm_timeout_sec': 5.})
+        node.fail_workflow.assert_called_once_with('停车等待5秒仍未重新识别已锁定的横线；底盘保持停车')
+
 
 
 if __name__ == '__main__':

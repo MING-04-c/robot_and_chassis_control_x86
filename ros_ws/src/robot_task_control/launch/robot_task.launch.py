@@ -26,13 +26,17 @@ def launch_setup(context):
     auto = LaunchConfiguration('auto_start', default='').perform(context)
     if auto not in ('', 'true', 'false'):
         raise ValueError('auto_start requires true/false')
-    if LaunchConfiguration('station_workflow_file', default='').perform(context) and (mode != 'local' or profile != 'full'):
+    station_file = LaunchConfiguration('station_workflow_file', default='').perform(context)
+    if station_file and (mode != 'local' or profile != 'full'):
         raise ValueError('station_workflow_file is a local diagnostic; use workflow:=photo for online')
     if mode not in ('local', 'online') or profile not in ('full', 'line', 'photo'):
         raise ValueError('mode requires local/online; workflow requires full/line/photo')
+    if station_file:
+        config['workflow'].pop('local_station_inspection', None)
     recipe = None
     try:
-        if mode != 'local' or profile != 'full' or auto:
+        if (mode != 'local' or profile != 'full' or auto
+                or config['workflow'].get('local_station_inspection', False)):
             config = mode_config(config, mode, profile, None if not auto else auto == 'true')
             with tempfile.NamedTemporaryFile(mode='w', suffix='_robot_task_mode.yaml', delete=False) as stream:
                 recipe = Path(stream.name)
@@ -62,11 +66,10 @@ def launch_configured(context, path, config, mode, profile):
     workflow_path, station = load_station_config(station_file) if station_file else (path, None)
     # Finish validation before returning any action that can open a device.
     workflow = WorkflowController.load_workflow(workflow_path)
-    if node_parameters(config, 'camera_detection_task').get('station_return_enabled', False):
-        from robot_task_control.station_cycle import station_cycle_steps
+    station_cycle = node_parameters(config, 'camera_detection_task').get('station_return_enabled', False)
+    if station_cycle:
         if mode != 'online' or profile != 'full' or station is not None or config['system']['line_navigation_mode'] != 'replay' or config['system']['line_record_route']:
             raise ValueError('中途站往返仅支持独立在线完整流程、标准路线重放及同一轮里程计')
-        station_cycle_steps(workflow['steps'])
     postures = load_postures(workflow_path)
     for step in workflow['steps']:
         if step['action'] == 'arm_posture' and step['posture'] not in postures:
@@ -83,9 +86,14 @@ def launch_configured(context, path, config, mode, profile):
             raise ValueError('Station diagnostic must retain posture cancellation on failure')
     elif profile != 'photo':
         route = Path(system['standard_route_file']).expanduser()
-        report = inspect_standard(json.loads(route.read_text(encoding='utf-8')))
+        route_document = json.loads(route.read_text(encoding='utf-8'))
+        report = inspect_standard(route_document)
         if not report['accepted']:
             raise ValueError('Standard route rejected: '+'; '.join(report['issues']))
+        if station_cycle and not any(
+                isinstance(event, dict) and event.get('action') == 'arrived' and event.get('kind') == 'intermediate'
+                for event in route_document.get('station_events') or ()):
+            get_logger('robot_task').warning('标准路线没有中间站到站记录；现场需确认中途横线，建议先录制本站路线')
     get_logger('robot_task').info(f'Mode: {mode}; profile: {profile}; configuration: {path}; workflow: {workflow_path}; steps: {len(workflow["steps"])}')
     if LaunchConfiguration('validate_only').perform(context).lower() == 'true':
         get_logger('robot_task').info('Validation only: no drivers, nodes or robot motion started')

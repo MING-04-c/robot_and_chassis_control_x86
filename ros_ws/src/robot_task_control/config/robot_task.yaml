@@ -15,7 +15,7 @@ system:
   line_opencv_threads: -1
   line_marker_opencv_threads: -1
   line_navigation_mode: replay
-  standard_route_file: ~/.ros/line_follow/standards/route_01/standard_route.json
+  standard_route_file: routes/standards/route_01/standard_route.json  # 相对当前工作区；也支持绝对路径。
   line_record_route: false
   line_charging_mode: true  # 倒车回桩以充电反馈确认完成；横线用于定位和对齐
   line_follow_speed: 0.1
@@ -55,6 +55,7 @@ arm_joint_postures:
 
 workflow:
   name: robot_task
+  local_station_inspection: true  # 本地完整任务：中途测厚，终点只拍照。
   arm_postures_before_chassis: true  # Automatically inserts travel before driving.
   travel_posture_timeout_sec: 600.0
   device_check_timeout_sec: 120.0
@@ -68,11 +69,11 @@ workflow:
     step_timeout_sec: 15.0
   - action: line_follow
     drive_direction: forward
-    finish_at_first_marker: true
+    finish_at_first_marker: true  # 共用基础流程；本地完整任务按中途站和终点拆分。
     until_untrusted: true
     require_final_marker: true
     boundary_wait_sec: 5.0  # Timeout/confirmation limit, not a fixed sleep.
-    marker_confirm_timeout_sec: 5.0
+    marker_confirm_timeout_sec: 10.0  # 前进时等待横线重新识别或稳定到位的上限。
     progress_timeout_sec: 5.0
     step_timeout_sec: 900.0
   - *wait_stopped
@@ -241,7 +242,7 @@ detect_controller:
 
 capture:
   # HK 海康 + 深度相机 RGB/原始深度三图；与 system.line_camera_device 循迹 USB 相机不同。
-  output_dir: /home/robot/Desktop/line_robot_camer_detect_test
+  output_dir: ~/Desktop/line_robot_camer_detect_test
   local_only: true
   receiver_ip: 169.254.199.120  # 远端麒麟 IP，供 RGB-D 主动发送；local_only:false 时使用。
   hk_bind_ip: 169.254.199.250  # HK 服务本机绑定地址，不能填远端 IP；oline 覆盖为 0.0.0.0。

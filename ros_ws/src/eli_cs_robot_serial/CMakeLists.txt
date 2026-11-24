@@ -132,10 +132,10 @@ install(DIRECTORY device/industrial_pc/host_tools/
 )
 # 可独立使用的已安装主机工具直接携带集中维护的正文，不安装跳转占位文件。
 install(FILES
-  ../../docs/tcp/README.md
-  ../../docs/tcp/QUICKSTART.md
-  ../../docs/tcp/TCP通讯协议_麒麟工控机.md
-  ../../docs/tcp/OLINE流程与协议.md
+  ../../docs/components/tcp/麒麟通信工具说明.md
+  ../../docs/components/tcp/麒麟控制页快速启动.md
+  ../../docs/components/tcp/TCP通讯协议_麒麟工控机.md
+  ../../docs/components/tcp/麒麟在线流程与协议.md
   DESTINATION share/${PROJECT_NAME}/device/industrial_pc/host_tools
 )
 # 主机工具沿用深度包唯一编解码实现，导出时与发送端保持一致。

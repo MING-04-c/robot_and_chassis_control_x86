@@ -5,6 +5,7 @@ import ipaddress
 from pathlib import Path
 
 import yaml
+from masc_chassis_user_control.route_paths import resolve_route_path
 
 
 SYSTEM_KEYS = {
@@ -70,7 +71,7 @@ def load_task_config(path):
                 'detection_ready', 'arm_joint_postures', 'camera_detection_task',
                 'detect_controller', 'capture'}
     if (not isinstance(document, dict) or not sections.issubset(document)
-            or set(document)-sections-{'detection_ready_2'}):
+            or set(document)-sections-{'detection_ready_2', 'station_joint_postures'}):
         raise ValueError('Task YAML requires exactly these sections: '+', '.join(sorted(sections)))
     system = document['system']
     if not isinstance(system, dict) or set(system) != SYSTEM_KEYS:
@@ -92,6 +93,7 @@ def load_task_config(path):
     for name in ('line_camera_device', 'standard_route_file'):
         if not isinstance(system[name], str) or not system[name].strip():
             raise ValueError(f'system.{name} requires a nonempty path')
+    system['standard_route_file'] = str(resolve_route_path(system['standard_route_file']))
     if system['ros_discovery_range'] not in ('LOCALHOST', 'SUBNET', 'SYSTEM_DEFAULT', 'OFF'):
         raise ValueError('Invalid ros_discovery_range')
     if system['line_navigation_mode'] != 'replay' or system['line_record_route']:

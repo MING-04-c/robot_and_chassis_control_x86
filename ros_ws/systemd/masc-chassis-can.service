@@ -6,11 +6,12 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/lib/masc-chassis/setup_can.sh socketcan --iface can0 --bitrate 500000 --restart-ms 100 --skip-test
+ExecStartPre=-/usr/sbin/modprobe gs_usb
+ExecStart=/usr/local/lib/masc-chassis/setup_can.sh auto --iface can0 --skip-test
 ExecStop=/usr/local/lib/masc-chassis/setup_can.sh down --iface can0
 RemainAfterExit=yes
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 TimeoutStartSec=15
 
 [Install]

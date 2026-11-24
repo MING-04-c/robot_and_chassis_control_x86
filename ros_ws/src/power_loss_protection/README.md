@@ -6,6 +6,17 @@ Python 负责监控和 ROS 停止请求，systemd 负责管理 ROS 进程及正�
 监控只用 Python 标准库，不依赖互联网或 ROS 存活。
 本目录保留 COLCON_IGNORE，不需要 colcon 编译本模块。
 
+## UPS 电源监控网页
+
+安装开机服务后，在小电脑上从应用菜单打开 **UPS 电源监控**，或访问
+`http://127.0.0.1:8765/`。网页随服务启动，只监听本机。
+页面显示电容电压和趋势、主电和输出电压、输出电流、供电状态与状态码。
+
+服务启动或重启时自动屏蔽关机。确认现场已准备好后，主电数据正常时可在网页上开启自动关机。
+开启后，同一有效异常持续达到 `confirm_seconds`（默认 3 秒）才会执行关机。
+失联、无效数据、主电恢复或异常条件改变会重新计时。屏蔽期间仍记录已确认的异常。
+开关可阻止尚未触发的关机。看到“正在执行关机”时，ROS 停止和关机流程已提交。
+
 ## 正式执行
 
 保存文件并退出其他 UPS 监控，在本目录执行：
@@ -15,22 +26,21 @@ sudo ./run_power_loss_protection.sh
 ```
 
 等价命令为 `sudo python3 power_loss_protection.py run --config config.json`。
-该命令真实执行：确认失电后请求本机 ROS 停止，再正常关闭本机。
+该命令直接启用前台自动关机。需要网页和默认屏蔽时，执行 `sudo ./run_power_loss_protection.sh config.json --dashboard`。
 确认后即使恢复主电也继续关机。主电正常时持续监控；确认前 Ctrl+C 可结束前台程序。
-通信持续失效默认1.5秒也会执行关机，包括启动后一直没有有效回复的情况。
-当前只提供源码和配置，没有自动安装/启用系统服务，也没有自动执行关机。
+收不到回复或收到无效数据时记录失联并持续重试，恢复后自动继续判断。
 
 `config.json` 是正式配置，mode=armed，网关169.254.199.90:502、RTU透传、从机地址1。
 当前 `computer_power_source=external`，表示电脑使用自己的独立电源，UPS只提供被监测信号。
-这不会改变失电判定、失联保护或停车/关机流程，只表示本机不依赖该UPS的储能，因此不检查本机UPS续航预算。
+这表示本机使用独立电源，可跳过本机UPS续航预算检查。
 **电脑以后接到UPS输出时，改为 computer_power_source=ups，并填写实测备用时间。执行文件不变。**
 程序不能自动判断实际接线，必须按现场供电关系配置。
 
 ## 保护流程
 
 1. 每500ms读取0x0000～0x0008，校验CRC/MBAP、地址、功能码、长度及状态。
-2. BACKUP(bit1)连续三次确认后锁定关机；错误或恢复MAIN打断连续计数。
-3. 持续无有效通信、明确待机/断电等待/故障也触发保护。
+2. BACKUP(bit1)需要连续至少三帧，并持续达到设定的确认时间。
+3. 明确待机、断电等待或故障状态需分别持续达到同一确认时间。主电恢复、无效数据或失联会中断连续确认。
 4. 保存关机锁，撤销受管理ROS服务的启动许可。
 5. 限时并发请求任务停止、检测/姿态/轨迹取消、底盘STOP、循迹/速度输出/导纳禁用、保护恢复取消及dashboard stop。
 6. 停止robot-control.service。SIGINT通知launch清理，超时后systemd清理服务剩余进程。
@@ -38,7 +48,7 @@ sudo ./run_power_loss_protection.sh
 
 电压采用V，电流采用A，SOC为百分比；不把AC_OK/EOC普通事件视为故障，不用SOC估算剩余秒数。
 不自动回零、回程、回桩、解锁、释放抱闸或恢复任务。
-同一开机内服务重启，若已有关机锁，会继续关机；下一次开机保留旧锁并阻止受管理ROS自动重启。
+开机服务保留有效的关机锁以阻止受管理ROS自动重启，同时以屏蔽关机的状态启动网页。
 ROS停止回复不代表物理停车已确认，目前没有依据底盘/关节速度验证静止，不替代硬件急停。
 
 ## ROS管理范围
@@ -52,26 +62,52 @@ ROS停止回复不代表物理停车已确认，目前没有依据底盘/关节�
 
 ## 开机服务安装
 
-先核对config.json的workspace、robot_user、ros_domain_id、launch_command，以及unit的User、WorkingDirectory和TimeoutStopSec。
-示例launch为local主任务auto_start=false；按现场参数调整，不重复启动驱动。
-stop helper与受管理launch使用相同ROS_DOMAIN_ID和LOCALHOST发现范围。
-若有自定义DDS/RMW配置，需要在ros_environment中为两者配置一致环境。
+Ubuntu 24.04 LTS 下，在本机的 `ros_ws` 目录以登录用户执行统一安装脚本：
 
 ```bash
-sudo install -d /opt/power-loss-protection /etc/power-loss-protection
-sudo install -m 644 modbus.py power_loss_protection.py ros_stop.py /opt/power-loss-protection/
-sudo install -m 755 run_power_loss_protection.sh /opt/power-loss-protection/
-sudo install -m 644 config.json /etc/power-loss-protection/config.json
-sudo install -m 644 systemd/power-loss-protection.service systemd/robot-control.service /etc/systemd/system/
-sudo systemctl daemon-reload
+bash scripts/install_robot_autostart.sh
 ```
 
-退出前台监控，确认主电和通信正常后实际启用保护：
+这会配置 CAN 和 UPS 开机服务、本机应用菜单入口，以及当前用户新开 Bash 终端时自动加载 ROS 环境。
+脚本从自身位置识别工作区，不要求用户名或父目录相同。迁移后从新工作区重新执行一次。
+默认从下次开机开始运行 UPS 服务。要立刻加载新版网页，可加 `--start`，这也会重启已运行的 UPS 服务。
+网关未上电、断开或返回无效数据时继续轮询，系统保持开机。受管理的ROS服务仍需收到正常MAIN数据才允许启动。
+`communication_loss_seconds` 默认1.5秒，用于判断启动许可的新鲜度和是否打断BACKUP连续确认。
+新版启动时会清除旧版因通信失联写入的关机锁。
+已有/etc/power-loss-protection/config.json的有效现场参数保留；不存在的旧用户名/工作区会自动修正，修改前保留备份。
+首次安装的robot_user和workspace默认auto：使用sudo前的登录用户名、脚本所在的实际ros_ws，robot和tiema均可安装。
+安装到/etc的配置写入解析后的真实值，systemd运行时无需猜测用户名或依赖终端环境。
+后续修改/etc配置，不是仓库配置。明确指定本机参数也可：
 
 ```bash
-sudo systemctl enable --now power-loss-protection.service
+sudo bash install_autostart.sh --user tiema --workspace /实际项目目录/ros_ws --start
+```
+安装脚本核对Ubuntu版本、正式配置、ROS用户和工作区，不会自动启动机器人。
+
+确认主电与网关通信正常、退出前台监控后，需要立即启用可执行：
+
+```bash
+sudo bash install_autostart.sh --start
+```
+
+同时需要安装受管理ROS服务时加--with-robot-service，脚本按配置生成用户名、工作区和停止预算；
+已有robot-control.service原样保留，不自动启动或设为机器人开机运行。
+安装时省略 `--start`，正在运行的服务会继续使用旧版本，直到重启。
+
+```bash
+sudo systemctl status power-loss-protection.service --no-pager
+systemctl is-enabled power-loss-protection.service
 journalctl -u power-loss-protection.service -f
 ```
+
+撤销开机自启并停止保护：
+
+```bash
+sudo systemctl disable --now power-loss-protection.service
+```
+
+可选的 robot-control.service 由独立 UPS 安装脚本生成，使用本机用户、工作区、ROS_DOMAIN_ID 和 LOCALHOST 发现范围。
+如有自定义 DDS/RMW 配置，需为 ROS 停止助手和受管理任务设置相同环境。
 
 机器人不自动启动，近期MAIN正常且没有关机锁时，操作员执行：
 
@@ -87,7 +123,7 @@ journalctl -u robot-control.service -f
 
 computer_power_source=ups时，必须填写measured_min_backup_seconds。
 检查：备用时间 > 检测预算 + ROS停止 + 进程停止 + 关机请求最多3秒 + OS关机 + 余量。
-默认预算要求超过约18秒。os_shutdown_budget_seconds的5秒是初始配置，不是实际关机保证。
+默认预算要求超过20秒。os_shutdown_budget_seconds的5秒是初始配置，不是实际关机保证。
 ros_stop_seconds和process_stop_seconds分别默认2秒和3秒；后者同时对应unit的TimeoutStopSec。
 reserve_seconds默认2秒。不要捏造备用时间；测量不足应调整已验证时序、增加储能或降低负载。
 手册标称25V/2.5F，50W负载可能仅十余秒备用。网关与必要网络设备也须保持供电。

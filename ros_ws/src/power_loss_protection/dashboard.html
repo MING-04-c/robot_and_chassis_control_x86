@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UPS 电源监控</title>
+<style>
+  :root {
+    color-scheme: dark; --background: #0e151c; --card: #17222d;
+    --border: #2c3c49; --text: #f3f7f8; --muted: #acbbc6;
+    --green: #84e2bb; --blue: #88c7ff; --amber: #ffc889;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--background); color: var(--text);
+    font: 16px/1.5 system-ui, "Noto Sans CJK SC", sans-serif; }
+  main { max-width: 940px; padding: clamp(20px, 5vw, 54px); margin: auto; }
+  header, .control, .section-title { display: flex; justify-content: space-between;
+    align-items: center; flex-wrap: wrap; gap: 12px 24px; }
+  h1 { font-size: clamp(28px, 6vw, 44px); letter-spacing: -.045em; margin: 0; }
+  h2 { font-size: 19px; margin: 0; }
+  p { margin: 0; }
+  .muted { color: var(--muted); font-size: .875rem; }
+  .status { color: var(--green); display: inline-flex; align-items: center; gap: 8px; }
+  .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .attention { color: var(--amber); }
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 24px; }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
+  .reading { font-size: clamp(25px, 5vw, 44px); font-weight: 640; letter-spacing: -.05em; margin: 6px 0 0;
+    font-variant-numeric: tabular-nums; }
+  .reading small { font-size: .45em; color: var(--muted); letter-spacing: 0; margin-left: .35em; }
+  .primary { color: var(--green); }
+  .details { margin-top: 12px; display: flex; gap: 8px 20px; flex-wrap: wrap; }
+  .control { margin-top: 24px; }
+  .control p { margin-top: 4px; }
+  button { border: 1px solid var(--border); border-radius: 9px; padding: 10px 15px;
+    min-height: 44px; background: transparent; color: var(--text); cursor: pointer; font: inherit; }
+  button[data-active=true] { background: var(--amber); color: #281700; border-color: var(--amber); }
+  button:hover:not(:disabled) { border-color: var(--blue); }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+  .notice { margin-top: 12px; color: var(--amber); overflow-wrap: anywhere; }
+  .trend { margin-top: 12px; }
+  canvas { display: block; width: 100%; height: 128px; margin-top: 14px; }
+  @media (max-width: 480px) {
+    .panel { padding: 14px; }
+    .control button { width: 100%; }
+  }
+</style>
+<main>
+  <header>
+    <div><h1>UPS 电源监控</h1><p class="muted" id="endpoint"></p></div>
+    <span id="link" class="status attention" role="status">等待 UPS 数据</span>
+  </header>
+
+  <section class="cards" aria-label="实时电源数据">
+    <div class="panel"><h2>电容电压</h2><p class="reading primary"><span id="vcap">—</span><small>V</small></p></div>
+    <div class="panel"><h2>输出电压</h2><p class="reading"><span id="vout">—</span><small>V</small></p></div>
+    <div class="panel"><h2>主电输入</h2><p class="reading"><span id="vmain">—</span><small>V</small></p></div>
+    <div class="panel"><h2>输出电流</h2><p class="reading"><span id="iout">—</span><small>A</small></p></div>
+  </section>
+  <div class="details muted">
+    <span id="power">供电状态 —</span><span id="soc">电容余量 —</span><span id="registers">状态码 —</span>
+  </div>
+  <p id="error" class="notice" role="status" hidden></p>
+
+  <section class="panel control" aria-labelledby="shutdown">
+    <div>
+      <h2 id="shutdown">读取自动关机状态</h2>
+      <p class="muted" id="rule">正在读取保护设置</p>
+      <p class="notice" id="decision" role="status" hidden></p>
+    </div>
+    <button id="toggle" type="button" disabled>开启自动关机</button>
+  </section>
+
+  <section class="panel trend" aria-labelledby="trend-title">
+    <div class="section-title">
+      <h2 id="trend-title">电容电压趋势</h2>
+      <span class="muted">最近 60 秒 · V</span>
+    </div>
+    <canvas id="chart" aria-label="最近 60 秒的电容电压"></canvas>
+  </section>
+</main>
+<script nonce="{{DASHBOARD_TOKEN}}">
+  const element = id => document.getElementById(id);
+  const token = document.currentScript.nonce;
+  let state = null;
+  let busy = false;
+  let error = '';
+  let revision = 0;
+  const history = [];
+
+  function render() {
+    const t = state?.telemetry;
+    element('endpoint').textContent = state?.endpoint ? 'UPS 网关 ' + state.endpoint : '';
+    const link = element('link');
+    const supply = !t ? '—' : t.backup ? '备用供电' : t.main ? '主电供电' : '输出异常';
+    link.textContent = t ? '通信正常' : state?.error ? 'UPS 失联 · 正在重试' : '等待实时数据';
+    link.classList.toggle('attention', !t);
+    for (const [id, key] of Object.entries({vcap: 'vcap_v', vout: 'vout_v', vmain: 'vmain_v', iout: 'iout_a'})) {
+      element(id).textContent = t ? t[key].toFixed(3) : '—';
+    }
+    element('power').textContent = '供电状态 ' + supply;
+    element('soc').textContent = '电容余量 ' + (t ? t.soc + '%' : '—');
+    element('registers').textContent = t ? '状态码 ' + t.status + ' · 事件码 ' + t.fault : '状态码 —';
+    element('error').textContent = error || state?.error || '';
+    element('error').hidden = !element('error').textContent;
+    element('shutdown').textContent = !state ? '自动关机状态未知' : state.committed ? '正在执行关机' :
+      state.armed ? '自动关机已开启' : '自动关机已屏蔽';
+    element('rule').textContent = !state ? '等待监控服务响应' :
+      !state.armed && !state.can_enable ? '收到正常主电数据后可开启自动关机。' :
+      '同一有效异常连续 ' + state.confirm_seconds + ' 秒才确认；失联持续重试。';
+    const decision = element('decision');
+    decision.hidden = !state?.reason;
+    decision.textContent = state?.reason ? state.reason + ' · 已持续 ' +
+      state.confirm_elapsed.toFixed(1) + ' / ' + state.confirm_seconds + ' 秒' : '';
+    const toggle = element('toggle');
+    toggle.dataset.active = Boolean(state?.armed);
+    toggle.textContent = state?.armed ? '屏蔽自动关机' : '开启自动关机';
+    toggle.disabled = busy || !state || state.committed || (!state.armed && !state.can_enable);
+  }
+
+  function chart() {
+    const canvas = element('chart');
+    const scale = devicePixelRatio || 1;
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(scale, scale);
+    const points = history.filter(point => point.value !== null);
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.fillStyle = '#acbbc6';
+    if (!points.length) {
+      ctx.fillText('收到数据后显示曲线', 0, 19);
+      return;
+    }
+    const min = Math.floor(Math.min(...points.map(p => p.value)) * 2) / 2;
+    const max = Math.max(min + .5, Math.ceil(Math.max(...points.map(p => p.value)) * 2) / 2);
+    const now = performance.now(), left = 39, top = 10, bottom = height - 10;
+    for (const [volts, y] of [[max, top], [min, bottom]]) {
+      ctx.strokeStyle = '#334653';
+      ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(width, y); ctx.stroke();
+      ctx.fillText(volts.toFixed(1), 0, y + 4);
+    }
+    ctx.strokeStyle = '#84e2bb';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let connected = false;
+    for (const point of history) {
+      if (point.value === null) { connected = false; continue; }
+      const x = left + Math.max(0, 1 - (now - point.time) / 60000) * (width - left - 2);
+      const y = bottom - (point.value - min) / (max - min) * (bottom - top);
+      if (connected) ctx.lineTo(x, y);
+      else { ctx.moveTo(x, y); ctx.lineTo(x + 1, y); }
+      connected = true;
+    }
+    ctx.stroke();
+  }
+
+  async function refresh() {
+    const requested = revision;
+    try {
+      const response = await fetch('/api/state', {signal: AbortSignal.timeout(2500)});
+      if (!response.ok) throw Error('无法读取监控数据');
+      const latest = await response.json();
+      if (requested !== revision || busy) return;
+      state = latest;
+      error = '';
+    } catch (_) {
+      if (requested !== revision || busy) return;
+      state = null;
+      error = '监控服务暂时不可用';
+    } finally {
+      if (requested === revision && !busy) {
+        const now = performance.now();
+        history.push({time: now, value: state?.telemetry?.vcap_v ?? null});
+        while (history[0].time < now - 60000) history.shift();
+        render();
+        chart();
+      }
+    }
+  }
+
+  element('toggle').addEventListener('click', async () => {
+    if (!state || busy || state.committed) return;
+    const enable = !state.armed;
+    if (enable && !confirm('开启后，UPS 持续上报有效异常时会停止 ROS 并关机。确认开启？')) return;
+    busy = true;
+    ++revision;
+    render();
+    try {
+      const reply = await fetch(enable ? '/api/enable' : '/api/shield', {
+        method: 'POST', headers: {'X-Dashboard-Token': token}, signal: AbortSignal.timeout(2500)
+      });
+      const body = await reply.json();
+      if (!reply.ok) throw Error(body.error);
+      state = body;
+      error = '';
+    } catch (issue) {
+      error = issue.message || '操作未确认，请查看当前状态';
+      state = null;
+    } finally {
+      busy = false;
+      render();
+    }
+  });
+  window.addEventListener('resize', chart);
+  async function poll() { await refresh(); setTimeout(poll, 1000); }
+  poll();
+</script>
+</html>

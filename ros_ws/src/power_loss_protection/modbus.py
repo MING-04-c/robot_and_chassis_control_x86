@@ -66,6 +66,8 @@ def read_registers(host, port, slave, transport, timeout, start=0, count=9):
                 raise ProtocolError("Invalid MBAP header")
             response = recv_exact(sock, length-1, deadline)
             if response[0] & 0x80:
+                if len(response) != 2:
+                    raise ProtocolError("Invalid Modbus exception length")
                 raise ProtocolError(f"Modbus exception {response[1]}")
             if response[:2] != bytes([3, count*2]) or len(response) != count*2+2:
                 raise ProtocolError("Wrong function or byte count")
