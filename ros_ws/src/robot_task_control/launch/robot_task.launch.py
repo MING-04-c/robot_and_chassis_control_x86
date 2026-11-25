@@ -141,30 +141,60 @@ def launch_configured(context, path, config, mode, profile):
         SetEnvironmentVariable('ROS_AUTOMATIC_DISCOVERY_RANGE', system['ros_discovery_range']),
         # Task convention: both optical frames coincide with the manually defined
         # camera frame. Capture disables driver TF to avoid competing parents.
-        *[Node(package='tf2_ros', executable='static_transform_publisher',
-               name='task_'+stream+'_optical_tf', output='screen', parameters=[],
-               arguments=['--x', '0', '--y', '0', '--z', '0',
-                          '--qx', '0', '--qy', '0', '--qz', '0', '--qw', '1',
-                          '--frame-id', camera['camera_frame'],
-                          '--child-frame-id', 'camera_'+stream+'_optical_frame'])
-          for stream in ('color', 'depth')],
-        Node(package='robot_task_control', executable='arm_joint_postures',
-             name='arm_joint_postures', output='screen', parameters=[posture]),
+        *[
+            Node(
+                package='tf2_ros',
+                executable='static_transform_publisher',
+                name='task_'+stream+'_optical_tf',
+                output='screen',
+                parameters=[],
+                arguments=[
+                    '--x', '0', '--y', '0', '--z', '0',
+                    '--qx', '0', '--qy', '0', '--qz', '0', '--qw', '1',
+                    '--frame-id', camera['camera_frame'],
+                    '--child-frame-id', 'camera_'+stream+'_optical_frame',
+                ],
+            )
+            for stream in ('color', 'depth')
+        ],
+        Node(
+            package='robot_task_control',
+            executable='arm_joint_postures',
+            name='arm_joint_postures',
+            output='screen',
+            parameters=[posture],
+        ),
         # The connection gate dispatches its stack later; keep its launch scope alive.
         include('robot_task_control', 'internal/robot_system.launch.py', system, scoped=False),
         include('eli_cs_robot_serial', 'detactor.launch.py', {
             **config['thickness_detector'], 'auto_request': False,
             'config_file': str(serial_share/'device/detactor/config/detactor.yaml'),
         }),
-        Node(package='detect_control', executable='detect_controller.py',
-             name='detect_controller', output='screen',
-             parameters=[PathJoinSubstitution([
-                 FindPackageShare('detect_control'), 'config', 'detect.yaml']),
-                 detect],
-             sigterm_timeout='3.0', sigkill_timeout='2.0'),
-        Node(package='robot_task_control', executable='camera_detection_oline' if oline else 'camera_detection_task',
-             name='camera_detection_task', output='screen', parameters=[camera],
-             sigterm_timeout='3.0', sigkill_timeout='2.0'),
+        Node(
+            package='detect_control',
+            executable='detect_controller.py',
+            name='detect_controller',
+            output='screen',
+            parameters=[
+                PathJoinSubstitution([
+                    FindPackageShare('detect_control'),
+                    'config',
+                    'detect.yaml',
+                ]),
+                detect,
+            ],
+            sigterm_timeout='3.0',
+            sigkill_timeout='2.0',
+        ),
+        Node(
+            package='robot_task_control',
+            executable='camera_detection_oline' if oline else 'camera_detection_task',
+            name='camera_detection_task',
+            output='screen',
+            parameters=[camera],
+            sigterm_timeout='3.0',
+            sigkill_timeout='2.0',
+        ),
     ]
     tcp = dict(config['tcp'])
     if tcp.pop('enabled'):
@@ -178,14 +208,43 @@ def launch_configured(context, path, config, mode, profile):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument('config_file', default_value=PathJoinSubstitution([
-            FindPackageShare('robot_task_control'), 'config', 'robot_task.yaml'])),
-        DeclareLaunchArgument('station_workflow_file', default_value='',
-                              description='Optional arrival diagnostic YAML; no chassis or line camera'),
-        DeclareLaunchArgument('validate_only', default_value='false', choices=['true', 'false']),
-        DeclareLaunchArgument('oline_mode', default_value='false', choices=['true', 'false']),
-        DeclareLaunchArgument('mode', default_value='local', choices=['local', 'online']),
-        DeclareLaunchArgument('workflow', default_value='full', choices=['full', 'line', 'photo']),
-        DeclareLaunchArgument('auto_start', default_value='', description='true: auto start; false: wait for local service or remote start'),
+        DeclareLaunchArgument(
+            'config_file',
+            default_value=PathJoinSubstitution([
+                FindPackageShare('robot_task_control'),
+                'config',
+                'robot_task.yaml',
+            ]),
+        ),
+        DeclareLaunchArgument(
+            'station_workflow_file',
+            default_value='',
+            description='Optional arrival diagnostic YAML; no chassis or line camera',
+        ),
+        DeclareLaunchArgument(
+            'validate_only',
+            default_value='false',
+            choices=['true', 'false'],
+        ),
+        DeclareLaunchArgument(
+            'oline_mode',
+            default_value='false',
+            choices=['true', 'false'],
+        ),
+        DeclareLaunchArgument(
+            'mode',
+            default_value='local',
+            choices=['local', 'online'],
+        ),
+        DeclareLaunchArgument(
+            'workflow',
+            default_value='full',
+            choices=['full', 'line', 'photo'],
+        ),
+        DeclareLaunchArgument(
+            'auto_start',
+            default_value='',
+            description='true: auto start; false: wait for local service or remote start',
+        ),
         OpaqueFunction(function=launch_setup),
     ])

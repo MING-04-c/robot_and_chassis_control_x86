@@ -369,10 +369,14 @@ def test_production_yaml_uses_requested_limits_and_slowdown():
     assert config['preposition_tool_z_spin'] is True
     assert config['preposition_angle_step_deg'] == 15.
     assert config['approach_clearance'] == .03
-    assert config['approach_speed'] == .003
-    assert config['velocity_scaling'] == config['acceleration_scaling'] == .01
+    assert config['preposition_speed'] == .016
+    assert config['approach_speed'] == .010
+    assert config['contact_approach_speed'] == .005
+    assert config['velocity_scaling'] == .02 and config['acceleration_scaling'] == .01
+    assert config['return_velocity_scaling'] == .10
+    assert config['retract_on_new_measurement'] is True
     assert document['camera_detection_task']['ros__parameters']['camera_points_mm'] == [0., 0., 100.]
-    assert document['arm_joint_postures']['ros__parameters']['velocity_scaling'] == .1
+    assert document['arm_joint_postures']['ros__parameters']['velocity_scaling'] == .2
     assert not config['lock_tool_orientation']
     assert config['preposition_force_limit'] == 25.
     assert (config['initial_force_limit'], config['contact_force'], config['overload_force']) == (15., 20., 25.)
@@ -429,6 +433,80 @@ def test_new_approach_measurement_survives_hold_and_is_frozen_on_retract():
     subject.phase = 'RETRACT'
     send(7)
     assert subject.thickness_result['measurement_revision'] == 6
+
+
+def test_new_measurement_stops_admittance_before_retreat():
+    subject = node()
+    subject.cfg.update(retract_on_new_measurement=True, lock_tool_orientation=False,
+                       phase_timeout=300., service_timeout=5., hold_seconds=2.)
+    subject.phase = 'DESCEND'
+    subject.state.side_effect = lambda phase, _: setattr(subject, 'phase', phase)
+    subject.begin_hold.side_effect = lambda: setattr(subject, 'phase', 'HOLD')
+    subject.stop_admittance_contact.side_effect = lambda reason: CONTROLLER.stop_admittance_contact(subject, reason)
+    subject.prepare_contact_stop_confirmation.side_effect = lambda: CONTROLLER.prepare_contact_stop_confirmation(subject)
+    subject.contact_stop_ready.side_effect = lambda: CONTROLLER.contact_stop_ready(subject)
+    subject.stop_future = subject.operation = None
+    subject.outstanding_actions = set()
+    subject.measurement_last_query = subject.last_status = subject.since = MODULE.monotonic()
+    subject.thickness_result = {'value': 123., 'measurement_revision': 5}
+    subject.joints.header.stamp.sec = 10
+
+    CONTROLLER.tick(subject)
+    assert subject.phase == 'STOP_CONTACT'
+    subject.set_enabled.assert_called_once_with(False, subject.prepare_contact_stop_confirmation)
+    subject.publish_target.assert_not_called()
+    subject.set_enabled.call_args.args[1]()
+    for stamp_ns in (50_000_000, 50_000_000, 249_000_000):
+        subject.joints.header.stamp.nanosec = stamp_ns
+        CONTROLLER.tick(subject)
+        subject.retreat.assert_not_called()
+        assert subject.phase == 'STOP_CONTACT'
+
+    subject.joints.header.stamp.nanosec = 250_000_000
+    CONTROLLER.tick(subject)
+    assert subject.phase == 'HOLD'
+    subject.retreat.assert_not_called()
+    CONTROLLER.tick(subject)
+    subject.retreat.assert_called_once()
+    subject.fail.assert_not_called()
+
+
+@pytest.mark.parametrize('reading, elapsed, should_retreat', [
+    (None, .1, False), ({'value': 123.}, .1, True), (None, 2.1, True),
+])
+def test_hold_retracts_on_new_measurement_or_timeout(reading, elapsed, should_retreat):
+    subject = node()
+    subject.cfg.update(retract_on_new_measurement=True, lock_tool_orientation=False, hold_seconds=2.)
+    subject.phase = 'HOLD'
+    subject.thickness_result = reading
+    subject.stop_future = subject.operation = None
+    subject.last_status = subject.measurement_last_query = MODULE.monotonic()
+    subject.since = subject.last_status - elapsed
+    CONTROLLER.tick(subject)
+    assert subject.retreat.called is should_retreat
+    subject.fail.assert_not_called()
+
+
+def test_completed_descent_ik_starts_next_step_without_idle_tick():
+    subject = node()
+    subject.cfg.update(lock_tool_orientation=False, phase_timeout=300.)
+    subject.phase = 'DESCEND'
+    subject.stop_future = None
+    subject.generation = 1
+    subject.since = subject.last_status = subject.measurement_last_query = MODULE.monotonic()
+    future, callback = MagicMock(), MagicMock()
+    subject.operation = (future, callback, subject.since, 5., 1)
+
+    future.done.return_value = False
+    CONTROLLER.tick(subject)
+    callback.assert_not_called()
+    subject.descend_step.assert_not_called()
+
+    future.done.return_value = True
+    CONTROLLER.tick(subject)
+    callback.assert_called_once_with(future.result.return_value)
+    subject.descend_step.assert_called_once_with()
+    subject.fail.assert_not_called()
 
 
 def test_preposition_speed_uses_plan_only_before_retimed_execution():

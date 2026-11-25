@@ -10,7 +10,15 @@ def generate_launch_description():
         FindPackageShare("eli_cs_robot_serial"), "config", "network.yaml"
     ])
     return LaunchDescription([
-        DeclareLaunchArgument("config_file", default_value=config),
-        Node(package="eli_cs_robot_serial", executable="tcp_node", name="tcp_node",
-             output="screen", parameters=[LaunchConfiguration("config_file")]),
+        DeclareLaunchArgument(
+            "config_file",
+            default_value=config,
+        ),
+        Node(
+            package="eli_cs_robot_serial",
+            executable="tcp_node",
+            name="tcp_node",
+            output="screen",
+            parameters=[LaunchConfiguration("config_file")],
+        ),
     ])

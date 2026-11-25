@@ -6,7 +6,7 @@ station_return_enabled: true
 
 # 过渡位为六轴角度（度）；中间位和拍照位为 base_link 下 tool0 的 XYZ（米）与 RPY（度）。
 # 两站初值沿用原主任务点位。按现场分别调整，收臂路径会倒序使用本组点位。
-# 补充中间位时使用连续编号 waypoint_3、waypoint_4 等，全部在 photo 之前执行。
+# 补充中间位时使用连续编号 waypoint_4、waypoint_5 等，全部在 photo 之前执行。
 station_poses:
   middle:
     transition_1: [-45.0, 0.0, 0.0, 0.0, 90.0, 135.0]
@@ -15,6 +15,9 @@ station_poses:
       position: [-0.435, 0.254, 0.720]
       orientation: [-90.0, 0.0, 45.0]
     waypoint_2:
+      position: [0.000, 0.668, 0.680]
+      orientation: [-87.0, -4.0, -10.0]
+    waypoint_3:
       position: [0.110, 0.450, 0.600]
       orientation: [180.0, 0.0, -25.0]
     photo:
@@ -27,6 +30,9 @@ station_poses:
       position: [-0.435, 0.254, 0.720]
       orientation: [-90.0, 0.0, 45.0]
     waypoint_2:
+      position: [0.000, 0.668, 0.680]
+      orientation: [-87.0, -4.0, -10.0]
+    waypoint_3:
       position: [0.110, 0.450, 0.600]
       orientation: [180.0, 0.0, -25.0]
     photo:

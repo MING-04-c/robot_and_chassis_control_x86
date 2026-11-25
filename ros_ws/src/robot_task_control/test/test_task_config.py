@@ -66,8 +66,8 @@ def test_production_workflow_preserves_sequence_pose_and_route_mode():
     flow = WorkflowController.load_workflow(CONFIG)
     assert [step['action'] for step in flow['steps']] == [
         'wait_chassis_stopped', 'arm_posture', 'line_follow', 'wait_chassis_stopped',
-        'arm_posture', 'arm_posture', 'arm_move', 'arm_move', 'arm_move', 'camera_detection',
-        'arm_move', 'arm_move', 'arm_posture', 'arm_posture', 'arm_posture',
+        'arm_posture', 'arm_posture', 'arm_move', 'arm_move', 'arm_move', 'arm_move', 'camera_detection',
+        'arm_move', 'arm_move', 'arm_move', 'arm_posture', 'arm_posture', 'arm_posture',
         'line_follow', 'wait_chassis_stopped',
     ]
     moves = [s for s in flow['steps'] if s['action'] == 'line_follow']
@@ -79,16 +79,19 @@ def test_production_workflow_preserves_sequence_pose_and_route_mode():
     arm_moves = [s for s in flow['steps'] if s['action'] == 'arm_move']
     assert arm_moves[0]['target_pose']['position'] == [-.435, .254, .720]
     assert arm_moves[0]['target_pose']['orientation'] == [-90., 0., 45.]
-    assert arm_moves[1]['target_pose']['position'] == [.110, .450, .600]
-    assert arm_moves[1]['target_pose']['orientation'] == [180., 0., -25.]
+    assert arm_moves[1]['target_pose']['position'] == [0., .668, .680]
+    assert arm_moves[1]['target_pose']['orientation'] == [-87., -4., -10.]
+    assert arm_moves[2]['target_pose']['position'] == [.110, .450, .600]
+    assert arm_moves[2]['target_pose']['orientation'] == [180., 0., -25.]
     assert all(step['control_mode'] == 'moveit' and step['frame_id'] == 'base_link'
                and step['end_effector_frame'] == 'tool0' for step in arm_moves)
-    photo = arm_moves[2]
+    photo = arm_moves[3]
     assert photo['target_pose']['position'] == [.240, .390, .580]
     assert photo['target_pose']['orientation'] == [-180., 0., -90.]
     assert photo['after_arrival_delay_sec'] == .5
-    assert [s['name'] for s in arm_moves[3:]] == ['return_camera_intermediate', 'return_camera_via']
-    for outward, backward in zip(arm_moves[:2], reversed(arm_moves[3:])):
+    assert [s['name'] for s in arm_moves[4:]] == [
+        'return_camera_waypoint_3', 'return_camera_waypoint_2', 'return_camera_via']
+    for outward, backward in zip(arm_moves[:3], reversed(arm_moves[4:])):
         assert {k: v for k, v in outward.items() if k != 'name'} == {
             k: v for k, v in backward.items() if k != 'name'}
     assert data['system']['line_navigation_mode'] == 'replay'
@@ -222,17 +225,19 @@ def test_station_points_and_detection_sequence():
     flow = WorkflowController.load_workflow(path)
     assert flow['auto_start'] is True
     assert [step['action'] for step in flow['steps']] == [
-        'arm_posture', 'arm_posture', 'arm_move', 'arm_move', 'arm_move', 'camera_detection',
-        'arm_move', 'arm_move', 'arm_posture', 'arm_posture', 'arm_posture']
+        'arm_posture', 'arm_posture', 'arm_move', 'arm_move', 'arm_move', 'arm_move', 'camera_detection',
+        'arm_move', 'arm_move', 'arm_move', 'arm_posture', 'arm_posture', 'arm_posture']
     assert [step.get('posture') for step in flow['steps'] if step['action'] == 'arm_posture'] == [
         'detection_ready', 'detection_ready_2', 'detection_ready_2', 'detection_ready', 'travel']
     assert flow['steps'][2]['target_pose']['position'] == [-.435, .254, .720]
     assert flow['steps'][2]['target_pose']['orientation'] == [-90., 0., 45.]
-    assert flow['steps'][3]['target_pose']['position'] == [.110, .450, .600]
-    assert flow['steps'][3]['target_pose']['orientation'] == [180., 0., -25.]
-    assert flow['steps'][4]['target_pose']['position'] == [.240, .390, .580]
-    assert flow['steps'][4]['target_pose']['orientation'] == [-180., 0., -90.]
-    for outward, backward in ((2, 7), (3, 6)):
+    assert flow['steps'][3]['target_pose']['position'] == [0., .668, .680]
+    assert flow['steps'][3]['target_pose']['orientation'] == [-87., -4., -10.]
+    assert flow['steps'][4]['target_pose']['position'] == [.110, .450, .600]
+    assert flow['steps'][4]['target_pose']['orientation'] == [180., 0., -25.]
+    assert flow['steps'][5]['target_pose']['position'] == [.240, .390, .580]
+    assert flow['steps'][5]['target_pose']['orientation'] == [-180., 0., -90.]
+    for outward, backward in ((2, 9), (3, 8), (4, 7)):
         assert {k: v for k, v in flow['steps'][outward].items() if k != 'name'} == {
             k: v for k, v in flow['steps'][backward].items() if k != 'name'}
     assert data['camera_detection_task']['ros__parameters']['camera_points_mm'] == [0., 0., 100.]
@@ -256,11 +261,11 @@ def test_full_local_detection_uses_preview_workflow_and_captures_only_after_phot
     assert (ROOT/'simulation'/preview['workflow_file']).resolve() == STATION_CONFIG.resolve()
     flow = WorkflowController.load_workflow(STATION_CONFIG)
     assert [step['name'] for step in flow['steps']] == [
-        'to_transition', 'to_transition_2', 'to_camera_via', 'to_camera_intermediate', 'to_photo_pose',
-        'capture_and_thickness', 'return_camera_intermediate', 'return_camera_via',
+        'to_transition', 'to_transition_2', 'to_camera_via', 'to_camera_waypoint_2', 'to_camera_waypoint_3',
+        'to_photo_pose', 'capture_and_thickness', 'return_camera_waypoint_3', 'return_camera_waypoint_2', 'return_camera_via',
         'return_transition_2', 'return_transition', 'return_travel',
     ]
-    assert [i for i, step in enumerate(flow['steps']) if step['action'] == 'camera_detection'] == [5]
+    assert [i for i, step in enumerate(flow['steps']) if step['action'] == 'camera_detection'] == [6]
     assert all(step['action'] != 'line_follow' for step in flow['steps'])
     _, data = load_station_config(STATION_CONFIG)
     assert data['camera_detection_task']['ros__parameters']['target_source'] == 'local'
@@ -301,9 +306,9 @@ def test_station_launch_keeps_arm_safety_and_capture_without_chassis(tmp_path, s
     assert detect['require_thickness_measurement'] is True
     assert detect['preposition_tool_z_spin'] is True
     assert detect['approach_clearance'] == .03
-    assert detect['approach_speed'] == .003
-    assert detect['contact_approach_speed'] == .001
-    assert detect['retract_speed'] == .008
+    saved_params = yaml.safe_load(path.read_text())['detect_controller']['ros__parameters']
+    for key in ('approach_speed', 'contact_approach_speed', 'retract_speed'):
+        assert detect[key] == saved_params[key]
     assert detect['hold_seconds'] == 2.0
     assert detect['phase_timeout'] >= detect['approach_clearance'] / detect['approach_speed'] + detect['max_penetration'] / detect['contact_approach_speed'] + 30
     assert (detect['initial_force_limit'], detect['contact_force'], detect['overload_force']) == (15., 20., 25.)

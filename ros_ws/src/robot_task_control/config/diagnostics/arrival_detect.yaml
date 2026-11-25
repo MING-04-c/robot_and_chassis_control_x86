@@ -1,8 +1,7 @@
 # Arrival diagnostic: secure the chassis; do not run the main task concurrently.
 # Joint angles and Cartesian RPY: degrees. Cartesian XYZ: metres.
 # Device, capture and force limits are inherited from config/robot_task.yaml.
-# 检测继承主配置：真机导纳预接近→名义点2.5 mm/s，名义点后1 mm/s。
-# 撤离上限3 mm/s，测厚保持2秒；统一在 robot_task.yaml 的 detect_controller 中修改。
+# 测厚的接近、撤离和回拍照位速度继承 robot_task.yaml 中的 detect_controller。
 # 下列中间/拍照点与 path_preview.yaml 同步，均为 base_link 下 tool0 目标，非镜头或探针尖端。
 # travel 是行车关节位，detection_ready 是过渡关节位；均非笛卡尔中间点。
 travel: [-45.0, 15.0, -71.0, 4.4, 148.0, 75.0]
@@ -41,9 +40,16 @@ workflow:
       position_mode: absolute
       position: [-0.435, 0.254, 0.720]
       orientation: [-90.0, 0.0, 45.0]
-  # 中间点二：原去程第二个笛卡尔点；返回时先经过它，锚点复用同一朝向。
-  - &camera_intermediate
-    name: to_camera_intermediate
+  - &camera_waypoint_2
+    <<: *camera_via
+    name: to_camera_waypoint_2
+    target_pose:
+      position_mode: absolute
+      position: [0.000, 0.668, 0.680]
+      orientation: [-87.0, -4.0, -10.0]
+  # 中间点三：先从拍照位返回这里，再经中间点二收臂。
+  - &camera_waypoint_3
+    name: to_camera_waypoint_3
     action: arm_move
     control_mode: moveit
     frame_id: base_link
@@ -76,8 +82,10 @@ workflow:
     action: camera_detection
     step_timeout_sec: 1200.0
   # Retrace waypoint order after the detector returns to the photo posture.
-  - <<: *camera_intermediate
-    name: return_camera_intermediate
+  - <<: *camera_waypoint_3
+    name: return_camera_waypoint_3
+  - <<: *camera_waypoint_2
+    name: return_camera_waypoint_2
   - <<: *camera_via
     name: return_camera_via
   - name: return_transition_2

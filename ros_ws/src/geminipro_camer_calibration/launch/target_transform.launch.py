@@ -10,8 +10,14 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description():
     return LaunchDescription(
         [
-            DeclareLaunchArgument("extrinsic_file", default_value=""),
-            DeclareLaunchArgument("observation_frame", default_value="terminal_link_1"),
+            DeclareLaunchArgument(
+                "extrinsic_file",
+                default_value="",
+            ),
+            DeclareLaunchArgument(
+                "observation_frame",
+                default_value="terminal_link_1",
+            ),
             Node(
                 package="geminipro_camer_calibration",
                 executable="target_transform_node.py",

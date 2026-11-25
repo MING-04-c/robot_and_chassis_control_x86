@@ -34,7 +34,8 @@ def generate_launch_description():
     )
 
     pid_cmd_vel_topic = DeclareLaunchArgument(
-        'pid_cmd_vel_topic', default_value=LaunchConfiguration('cmd_vel_topic'),
+        'pid_cmd_vel_topic',
+        default_value=LaunchConfiguration('cmd_vel_topic'),
         description='PID output; use a separate input when a velocity mux is running',
     )
 
@@ -45,7 +46,8 @@ def generate_launch_description():
     )
 
     enable_pid = DeclareLaunchArgument(
-        'enable_pid', default_value='true',
+        'enable_pid',
+        default_value='true',
         description='Start the integrated target PID controller',
     )
     pid_params = DeclareLaunchArgument(
@@ -59,10 +61,12 @@ def generate_launch_description():
         description='Task names, signed distances, and execution sequence',
     )
     task_status_topic = DeclareLaunchArgument(
-        'task_status_topic', default_value='/chassis/task_status',
+        'task_status_topic',
+        default_value='/chassis/task_status',
     )
     target_reached_topic = DeclareLaunchArgument(
-        'target_reached_topic', default_value='/target_reached',
+        'target_reached_topic',
+        default_value='/target_reached',
     )
 
     # 启动真正的 C++ 驱动节点。参数文件和命令行 launch 参数会合并。

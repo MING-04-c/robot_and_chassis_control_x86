@@ -18,23 +18,48 @@ def generate_launch_description():
     config_file = LaunchConfiguration("config_file")
 
     return LaunchDescription([
-        DeclareLaunchArgument("config_file", default_value=default_config),
-        DeclareLaunchArgument("transport", default_value="serial", choices=["tcp", "serial"]),
-        DeclareLaunchArgument("device", default_value="/dev/ttyUSB0"),
-        DeclareLaunchArgument("baudrate", default_value="115200"),
-        DeclareLaunchArgument("task_once", default_value="false"),
-        DeclareLaunchArgument("host", default_value="169.254.199.90"),
-        DeclareLaunchArgument("port", default_value="9001"),
         DeclareLaunchArgument(
-            "auto_request", default_value="true",
+            "config_file",
+            default_value=default_config,
+        ),
+        DeclareLaunchArgument(
+            "transport",
+            default_value="serial",
+            choices=["tcp", "serial"],
+        ),
+        DeclareLaunchArgument(
+            "device",
+            default_value="/dev/ttyUSB0",
+        ),
+        DeclareLaunchArgument(
+            "baudrate",
+            default_value="115200",
+        ),
+        DeclareLaunchArgument(
+            "task_once",
+            default_value="false",
+        ),
+        DeclareLaunchArgument(
+            "host",
+            default_value="169.254.199.90",
+        ),
+        DeclareLaunchArgument(
+            "port",
+            default_value="9001",
+        ),
+        DeclareLaunchArgument(
+            "auto_request",
+            default_value="true",
             description="Override automatic periodic acquisition: true or false.",
         ),
         DeclareLaunchArgument(
-            "request_period", default_value="1.0",
+            "request_period",
+            default_value="1.0",
             description="Override acquisition period in seconds.",
         ),
         DeclareLaunchArgument(
-            "data_directory", default_value=default_data_directory,
+            "data_directory",
+            default_value=default_data_directory,
             description="Override the detector data output directory.",
         ),
         Node(
@@ -66,7 +91,9 @@ def generate_launch_description():
             condition=IfCondition(EqualsSubstitution(LaunchConfiguration("transport"), "serial")),
         ),
         Node(
-            package="eli_cs_robot_serial", executable="tcp_node", name="tcp_node",
+            package="eli_cs_robot_serial",
+            executable="tcp_node",
+            name="tcp_node",
             output="screen",
             condition=IfCondition(EqualsSubstitution(LaunchConfiguration("transport"), "tcp")),
             parameters=[config_file, {

@@ -48,7 +48,7 @@ detection_ready: [-45.0, 0.0, 0.0, 0.0, 90.0, 135.0]
 detection_ready_2: [-45.0, -90.0, 180.0, 0.0, 0.0, 135.0]
 arm_joint_postures:
   ros__parameters:
-    velocity_scaling: 0.1
+    velocity_scaling: 0.2
     startup_timeout: 480.0
     initial_settle_sec: 5.0  # First MoveIt client discovery, not a station wait.
     report_file: ~/.ros/robot_control/joint_postures.json
@@ -103,10 +103,18 @@ workflow:
       position_mode: absolute
       position: [-0.435, 0.254, 0.720]
       orientation: [-90.0, 0.0, 45.0]
-  # 中间点二：与仿真同步；去回程共用位置及朝向。
+  # 中间点二：展开和收臂都经过。
+  - &camera_waypoint_2
+    <<: *camera_via
+    name: to_camera_waypoint_2
+    target_pose:
+      position_mode: absolute
+      position: [0.000, 0.668, 0.680]
+      orientation: [-87.0, -4.0, -10.0]
+  # 中间点三：沿用原中间点二的坐标和朝向。
   # 旧点位仅作记录：XYZ [0.300, 0.410, 0.795]，RPY [-90, 45, -45]，不再执行。
-  - &camera_intermediate
-    name: to_camera_intermediate
+  - &camera_waypoint_3
+    name: to_camera_waypoint_3
     action: arm_move
     control_mode: moveit
     frame_id: base_link
@@ -138,10 +146,12 @@ workflow:
   - action: camera_detection
     step_timeout_sec: 1200.0
   # Reverse the outbound waypoints, including orientation, before transition.
-  # 回程顺序：拍照原位 -> 中间点二 -> 中间点一 -> 过渡位2 -> 过渡位1 -> 行车位。
+  # 回程顺序：拍照原位 -> 中间点三 -> 中间点二 -> 中间点一 -> 过渡位2 -> 过渡位1 -> 行车位。
   # 每段重新进行碰撞规划，不是逐帧倒放去程轨迹；oline 等 go_home 才进入此段。
-  - <<: *camera_intermediate
-    name: return_camera_intermediate
+  - <<: *camera_waypoint_3
+    name: return_camera_waypoint_3
+  - <<: *camera_waypoint_2
+    name: return_camera_waypoint_2
   - <<: *camera_via
     name: return_camera_via
   - name: return_transition_2
@@ -214,10 +224,10 @@ detect_controller:
     # 接触点沿拍照工具 +Z 反方向退 3 cm；相机 +Z 与其同向时等价于相机 z 减 30 mm。
     # 前面 OMPL 绕障不锁姿态，到预接近位后固定所选朝向，沿实际 tool0 +Z 直线推进。
     approach_clearance: 0.03  # 与当前仿真同步：预接近到名义接触点3 cm。
-    preposition_speed: 0.008  # 拍照位→预接近点：保留OMPL路径，按FK轨迹段限制末端速度8 mm/s。
-    approach_speed: 0.003  # 导纳预接近→名义点：3 mm/s；从此段起采集本点测厚。
-    contact_approach_speed: 0.001  # 导纳名义点后继续寻找接触：1 mm/s。
-    retract_speed: 0.008  # MoveIt 沿接近轴反向撤离：末端速度上限8 mm/s。
+    preposition_speed: 0.016  # 拍照位到预接近点沿原 OMPL 路径，末端限速 16 mm/s。
+    approach_speed: 0.010  # 预接近点到名义点以 10 mm/s 推进，同步采集测厚读数。
+    contact_approach_speed: 0.005  # 越过名义点后以 5 mm/s 寻找接触。
+    retract_speed: 0.016  # 沿接近轴反向撤离，末端限速 16 mm/s。
     max_penetration: 0.05
     recover_approach_failure: true
     recovery_settle_seconds: 0.5
@@ -236,8 +246,10 @@ detect_controller:
     home_joint_tolerance: 0.01
     force_filter_alpha: 0.25
     force_bias_sample_count: 50
-    hold_seconds: 2.0  # Actual contact dwell before retreat; return motion takes additional time.
-    velocity_scaling: 0.01  # 检测预接近和回拍照位：模型关节速度上限的 1%，非固定末端线速度。
+    hold_seconds: 2.0  # 停稳后等待新读数的最长时间。
+    retract_on_new_measurement: true  # 本点有新读数时先确认停稳，再提前撤离。
+    velocity_scaling: 0.02  # 测厚 MoveIt 预接近和直线撤离使用 2% 的关节速度比例。
+    return_velocity_scaling: 0.10  # 撤离后按六轴关节角度回拍照位。
     acceleration_scaling: 0.01
 
 capture:

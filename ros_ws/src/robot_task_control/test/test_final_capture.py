@@ -145,6 +145,32 @@ class FinalCaptureTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, '未找到循迹相机'):
             capture.CaptureSession.pause_line_camera(node)
 
+    def test_terminal_capture_and_transfer_use_only_hk(self):
+        node = MagicMock()
+        node.config = dict(capture.load_config(CONFIG), hk_only=True)
+        node.get_node_names_and_namespaces.return_value = []
+        node.bridge.imgmsg_to_cv2.return_value = np.zeros((48, 64, 3), np.uint8)
+        node.stable_image.return_value = SimpleNamespace(width=64, height=48,
+            header=SimpleNamespace(stamp=SimpleNamespace(sec=1, nanosec=2)))
+        node.report = {}
+        with tempfile.TemporaryDirectory() as directory:
+            node.output = Path(directory)
+            with patch.object(capture, 'camera_process') as camera, \
+                    patch.object(capture, 'executable', lambda package, name: '/'+package+'/'+name), \
+                    patch.object(capture, 'depth_module') as depth, \
+                    patch('industrial_pc_hk_transfer.ImageTcpServer') as server, \
+                    patch('industrial_pc_hk_transfer.PhotoQueue') as queue:
+                queue.return_value.has_space.return_value = True
+                capture.CaptureSession.capture(node)
+                capture.CaptureSession.transfer(node)
+            camera.assert_called_once()
+            self.assertIn('hik_camera_ros2_driver', camera.call_args.args[0][0])
+            depth.assert_not_called()
+            server.assert_called_once()
+            self.assertTrue((node.output/'hk.jpg').is_file())
+            self.assertFalse((node.output/'rgbd').exists())
+            node.write_state.assert_called_with('complete')
+
     def test_camera_cleanup_on_capture_failure(self):
         process = MagicMock()
         process.poll.return_value = None

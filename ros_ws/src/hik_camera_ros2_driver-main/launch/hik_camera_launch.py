@@ -34,23 +34,32 @@ def generate_launch_description():
     )
 
     declare_log_level_cmd = DeclareLaunchArgument(
-        "log_level", default_value="info", description="log level"
+        "log_level",
+        default_value="info",
+        description="log level",
     )
 
     declare_show_image_cmd = DeclareLaunchArgument(
-        "show_image", default_value="true", description="Open a live camera image window"
+        "show_image",
+        default_value="true",
+        description="Open a live camera image window",
     )
 
     declare_image_topic_cmd = DeclareLaunchArgument(
-        "image_topic", default_value="/camera/image",
+        "image_topic",
+        default_value="/camera/image",
         description="Image topic to display (match camera_topic in the parameter file)",
     )
 
     declare_view_width_cmd = DeclareLaunchArgument(
-        "view_width", default_value="960", description="Camera window width in pixels"
+        "view_width",
+        default_value="960",
+        description="Camera window width in pixels",
     )
     declare_view_height_cmd = DeclareLaunchArgument(
-        "view_height", default_value="720", description="Camera window height in pixels"
+        "view_height",
+        default_value="720",
+        description="Camera window height in pixels",
     )
 
     start_hik_camera_cmd = Node(

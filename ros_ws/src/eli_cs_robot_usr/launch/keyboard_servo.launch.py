@@ -97,8 +97,14 @@ def generate_launch_description():
             choices=["simulation", "real"],
             description="simulation: Gazebo; real: a separately started real robot driver",
         ),
-        DeclareLaunchArgument("cs_type", default_value="ls65"),
-        DeclareLaunchArgument("launch_rviz", default_value="true"),
+        DeclareLaunchArgument(
+            "cs_type",
+            default_value="ls65",
+        ),
+        DeclareLaunchArgument(
+            "launch_rviz",
+            default_value="true",
+        ),
         DeclareLaunchArgument(
             "linear_speed",
             default_value="",
@@ -109,6 +115,9 @@ def generate_launch_description():
             default_value="",
             description="rad/s; empty chooses the environment default",
         ),
-        DeclareLaunchArgument("publish_rate", default_value="50.0"),
+        DeclareLaunchArgument(
+            "publish_rate",
+            default_value="50.0",
+        ),
         OpaqueFunction(function=launch_setup),
     ])

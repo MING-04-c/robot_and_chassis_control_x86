@@ -48,12 +48,21 @@ def generate_launch_description():
                 default_value="",
                 description="Override YAML target storage path; empty uses config.",
             ),
-            DeclareLaunchArgument("touch_control_mode", default_value="moveit_force_guard",
-                                  choices=["moveit_force_guard", "admittance"]),
-            DeclareLaunchArgument("start_thickness_detector", default_value="true"),
-            DeclareLaunchArgument("detactor_config_file", default_value=PathJoinSubstitution([
-                FindPackageShare("eli_cs_robot_serial"), "device", "detactor", "config", "detactor.yaml"
-            ])),
+            DeclareLaunchArgument(
+                "touch_control_mode",
+                default_value="moveit_force_guard",
+                choices=["moveit_force_guard", "admittance"],
+            ),
+            DeclareLaunchArgument(
+                "start_thickness_detector",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "detactor_config_file",
+                default_value=PathJoinSubstitution([
+                    FindPackageShare("eli_cs_robot_serial"), "device", "detactor", "config", "detactor.yaml"
+                ]),
+            ),
             OpaqueFunction(function=launch_setup),
         ]
     )

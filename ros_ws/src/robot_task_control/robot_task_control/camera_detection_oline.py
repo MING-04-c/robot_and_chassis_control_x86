@@ -7,6 +7,7 @@ from uuid import uuid4
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from masc_chassis_msgs.msg import BmsStatus, CommStatus
+from industrial_pc_protocol import HK_CAPTURE_FILES, THREE_CAPTURE_FILES, expected_capture_files
 
 from robot_task_control.camera_detection_task import CameraDetectionTask
 from robot_task_control.station_cycle import STATION_ROLES
@@ -129,7 +130,7 @@ class CameraDetectionOline(CameraDetectionTask):
         if not self.detection_requested:
             self.transition('WAIT_DETECT', '已到拍照位；等待 detect 开始拍照传输，或 go_home 返回')
             return
-        super().begin_capture()
+        super().begin_capture(hk_only=getattr(self, 'station_role', 'standard') == 'terminal_photo')
 
     def cache_power(self, name, message):
         self.power_samples[name] = (message, monotonic())
@@ -174,7 +175,9 @@ class CameraDetectionOline(CameraDetectionTask):
         return True
 
     def after_capture(self):
-        self.transition('WAIT_SAVED', '照片已发送；等待麒麟确认本批HK、RGB、深度图校验保存完成')
+        files = self.snapshot.get('expected_capture_files', THREE_CAPTURE_FILES)
+        images = '海康图' if files == HK_CAPTURE_FILES else 'HK、RGB、深度图'
+        self.transition('WAIT_SAVED', f'照片已发送；等待麒麟确认本批{images}校验保存完成')
 
     def on_capture_saved(self, message):
         if self.phase != 'WAIT_SAVED':
@@ -186,14 +189,15 @@ class CameraDetectionOline(CameraDetectionTask):
                 return
             index = json.loads((self.storage/'.capture_index.json').read_text())
             files = index['sessions'][self.run_id]['files']
-            if any(payload['files_sha256'].get(name) != files[name]
-                   for name in ('hk.jpg', 'rgb.png', 'depth.png')):
-                raise ValueError('麒麟保存的三图哈希与本机采集不一致')
+            role = getattr(self, 'station_role', 'standard')
+            expected = expected_capture_files(dict(self.snapshot, station_role=role))
+            if payload['files_sha256'] != {name: files[name] for name in expected}:
+                raise ValueError('麒麟保存的图像清单或哈希与本机采集不一致')
             self.snapshot['host_saved'] = True
-            if getattr(self, 'station_role', 'standard') == 'terminal_photo':
+            if role == 'terminal_photo':
                 self.home_requested = True
                 self.return_reason = 'terminal_photo_saved'
-                self.transition('DONE', '终点三图已确认保存；收臂后倒车返回本轮中间站')
+                self.transition('DONE', '终点照片已确认保存；收臂后倒车返回本轮中间站')
                 return
             self.transition('WAIT_RESULT' if self.detection_requested else 'WAIT_DETECT',
                             '麒麟已确认三图保存；等待本批坐标' if self.detection_requested
@@ -264,6 +268,7 @@ class CameraDetectionOline(CameraDetectionTask):
             'return_station_available': False,
             'detect_state': self.detect.get('state'),
             'capture_manifest_sha256': (self.snapshot or {}).get('capture_manifest_sha256'),
+            'expected_capture_files': (self.snapshot or {}).get('expected_capture_files', THREE_CAPTURE_FILES),
             'capture_saved_by_host': (self.snapshot or {}).get('host_saved', False),
             'completed_points': self.detect.get('completed_points', 0),
         }, ensure_ascii=False)))

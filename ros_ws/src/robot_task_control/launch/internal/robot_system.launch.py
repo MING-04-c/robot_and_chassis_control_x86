@@ -359,37 +359,113 @@ def generate_launch_description():
 
     return LaunchDescription(
         [
-            DeclareLaunchArgument("start_hk_camera", default_value="true"),
-            DeclareLaunchArgument("start_line_camera", default_value="true"),
-            DeclareLaunchArgument("line_navigation_mode", default_value="vision"),
-            DeclareLaunchArgument("standard_route_file", default_value=str(resolve_route_path('routes/standards/route_01/standard_route.json'))),
-            DeclareLaunchArgument("line_record_route", default_value="true"),
-            DeclareLaunchArgument("standard_route_output", default_value=""),
-            DeclareLaunchArgument("capture_config_file", default_value=""),
-            DeclareLaunchArgument("line_processing_fps", default_value="0.0"),
-            DeclareLaunchArgument("line_opencv_threads", default_value="2"),
-            DeclareLaunchArgument("line_marker_opencv_threads", default_value=LaunchConfiguration("line_opencv_threads")),
-            DeclareLaunchArgument("line_publish_compressed", default_value="false",
-                                  description="发布循迹USB相机压缩图；生产控制默认关闭"),
-            DeclareLaunchArgument("line_route_sample_distance", default_value="0.02"),
-            DeclareLaunchArgument("joint_posture_only", default_value="false"),
-            DeclareLaunchArgument("launch_admittance", default_value=NotSubstitution(
-                LaunchConfiguration("joint_posture_only"))),
-            DeclareLaunchArgument("manage_line_stream", default_value="false"),
-            DeclareLaunchArgument("prepare_line_camera_early", default_value="false",
-                                 description="提前准备USB相机，任务仍等待机械臂连接稳定和设备检查"),
-            DeclareLaunchArgument("start_image_transfer", default_value="true"),
-            DeclareLaunchArgument("image_listen_ip", default_value="0.0.0.0"),
-            DeclareLaunchArgument("image_receiver_ip", default_value="169.254.199.120"),
-            DeclareLaunchArgument("image_port", default_value="9002"),
-            DeclareLaunchArgument("image_delivery_mode", default_value="photos"),
-            DeclareLaunchArgument("image_format", default_value="jpeg"),
-            DeclareLaunchArgument("image_jpeg_quality", default_value="95"),
             DeclareLaunchArgument(
-                "transfer_image_topic", default_value="/dataset_capture/captured_image"
+                "start_hk_camera",
+                default_value="true",
             ),
-            DeclareLaunchArgument("image_max_fps", default_value="10.0"),
-            DeclareLaunchArgument("hk_output_dir", default_value="~/robot_data/hk"),
+            DeclareLaunchArgument(
+                "start_line_camera",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "line_navigation_mode",
+                default_value="vision",
+            ),
+            DeclareLaunchArgument(
+                "standard_route_file",
+                default_value=str(resolve_route_path('routes/standards/route_01/standard_route.json')),
+            ),
+            DeclareLaunchArgument(
+                "line_record_route",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "standard_route_output",
+                default_value="",
+            ),
+            DeclareLaunchArgument(
+                "capture_config_file",
+                default_value="",
+            ),
+            DeclareLaunchArgument(
+                "line_processing_fps",
+                default_value="0.0",
+            ),
+            DeclareLaunchArgument(
+                "line_opencv_threads",
+                default_value="2",
+            ),
+            DeclareLaunchArgument(
+                "line_marker_opencv_threads",
+                default_value=LaunchConfiguration("line_opencv_threads"),
+            ),
+            DeclareLaunchArgument(
+                "line_publish_compressed",
+                default_value="false",
+                description="发布循迹USB相机压缩图；生产控制默认关闭",
+            ),
+            DeclareLaunchArgument(
+                "line_route_sample_distance",
+                default_value="0.02",
+            ),
+            DeclareLaunchArgument(
+                "joint_posture_only",
+                default_value="false",
+            ),
+            DeclareLaunchArgument(
+                "launch_admittance",
+                default_value=NotSubstitution(
+                    LaunchConfiguration("joint_posture_only")),
+            ),
+            DeclareLaunchArgument(
+                "manage_line_stream",
+                default_value="false",
+            ),
+            DeclareLaunchArgument(
+                "prepare_line_camera_early",
+                default_value="false",
+                description="提前准备USB相机，任务仍等待机械臂连接稳定和设备检查",
+            ),
+            DeclareLaunchArgument(
+                "start_image_transfer",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "image_listen_ip",
+                default_value="0.0.0.0",
+            ),
+            DeclareLaunchArgument(
+                "image_receiver_ip",
+                default_value="169.254.199.120",
+            ),
+            DeclareLaunchArgument(
+                "image_port",
+                default_value="9002",
+            ),
+            DeclareLaunchArgument(
+                "image_delivery_mode",
+                default_value="photos",
+            ),
+            DeclareLaunchArgument(
+                "image_format",
+                default_value="jpeg",
+            ),
+            DeclareLaunchArgument(
+                "image_jpeg_quality",
+                default_value="95",
+            ),
+            DeclareLaunchArgument(
+                "transfer_image_topic",
+                default_value="/dataset_capture/captured_image",
+            ),
+            DeclareLaunchArgument(
+                "image_max_fps",
+                default_value="10.0",
+            ),
+            DeclareLaunchArgument(
+                "hk_output_dir",
+                default_value="~/robot_data/hk",
+            ),
             DeclareLaunchArgument(
                 "line_camera_device",
                 default_value=(
@@ -397,45 +473,153 @@ def generate_launch_description():
                     "usb-Sonix_Technology_Co.__Ltd._USB_2.0_Camera_SN0001-video-index0"
                 ),
             ),
-            DeclareLaunchArgument("line_reverse_route_lookahead", default_value="0.26"),
-            DeclareLaunchArgument("line_reverse_route_max_curvature", default_value="5.0"),
-            DeclareLaunchArgument("line_reverse_finish_heading_gain", default_value="0.60"),
-            DeclareLaunchArgument("line_start_alignment_enabled", default_value="true"),
-            DeclareLaunchArgument("line_follow_speed", default_value="0.125"),
-            DeclareLaunchArgument("line_reverse_speed", default_value="0.05"),
-            DeclareLaunchArgument("line_start_alignment_min_lateral_speed", default_value="0.02"),
-            DeclareLaunchArgument("line_start_alignment_lateral_speed", default_value="0.03"),
-            DeclareLaunchArgument("line_route_file", default_value=str(resolve_route_path('routes/recordings/last_route.json'))),
-            DeclareLaunchArgument("line_route_visual_finish", default_value="true"),
-            DeclareLaunchArgument('line_charging_mode', default_value='false'),
-            DeclareLaunchArgument('line_charging_status_layout', default_value='byte_flags'),
-            DeclareLaunchArgument("line_route_camera_stop", default_value="true"),
-            DeclareLaunchArgument("line_reverse_mode", default_value="recorded_route", choices=["recorded_route", "camera"]),
-            DeclareLaunchArgument("line_reverse_steering_sign", default_value="-1.0"),
-            DeclareLaunchArgument("line_drive_direction", default_value="forward", choices=["forward", "reverse"]),
-            DeclareLaunchArgument("line_stop_marker_target_ratio", default_value="0.5"),
-            DeclareLaunchArgument("line_show_window", default_value="false"),
-            DeclareLaunchArgument("line_debug_preview", default_value=LaunchConfiguration("line_show_window"),
-                                  description="订阅循迹调试大图并发布控制预览；默认跟随窗口开关"),
-            DeclareLaunchArgument("line_adaptive_exposure", default_value="true"),
-            DeclareLaunchArgument("line_image_forward_direction", default_value="down"),
             DeclareLaunchArgument(
-                "line_vehicle_reference_y_ratio", default_value="-0.05"
+                "line_reverse_route_lookahead",
+                default_value="0.26",
             ),
-            DeclareLaunchArgument("auto_start", default_value="false"),
-            DeclareLaunchArgument("require_arm_ready", default_value="false"),
-            DeclareLaunchArgument("check_devices_on_startup", default_value="false"),
-            DeclareLaunchArgument("arm_control_start_delay", default_value="5.0"),
-            DeclareLaunchArgument("start_chassis", default_value="true"),
-            DeclareLaunchArgument("use_velocity_mux", default_value="true"),
-            DeclareLaunchArgument("velocity_mux_timeout_sec", default_value="0.15"),
-            DeclareLaunchArgument("chassis_pid_enabled", default_value="true"),
-            DeclareLaunchArgument("launch_arm_executor", default_value="true"),
-            DeclareLaunchArgument("arm_use_cartesian_path", default_value="true"),
-            DeclareLaunchArgument("start_arm_driver", default_value="true"),
-            DeclareLaunchArgument("cs_type", default_value="ls65"),
-            DeclareLaunchArgument("robot_ip", default_value="169.254.199.150"),
-            DeclareLaunchArgument("local_ip", default_value="0.0.0.0"),
+            DeclareLaunchArgument(
+                "line_reverse_route_max_curvature",
+                default_value="5.0",
+            ),
+            DeclareLaunchArgument(
+                "line_reverse_finish_heading_gain",
+                default_value="0.60",
+            ),
+            DeclareLaunchArgument(
+                "line_start_alignment_enabled",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "line_follow_speed",
+                default_value="0.125",
+            ),
+            DeclareLaunchArgument(
+                "line_reverse_speed",
+                default_value="0.05",
+            ),
+            DeclareLaunchArgument(
+                "line_start_alignment_min_lateral_speed",
+                default_value="0.02",
+            ),
+            DeclareLaunchArgument(
+                "line_start_alignment_lateral_speed",
+                default_value="0.03",
+            ),
+            DeclareLaunchArgument(
+                "line_route_file",
+                default_value=str(resolve_route_path('routes/recordings/last_route.json')),
+            ),
+            DeclareLaunchArgument(
+                "line_route_visual_finish",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                'line_charging_mode',
+                default_value='false',
+            ),
+            DeclareLaunchArgument(
+                'line_charging_status_layout',
+                default_value='byte_flags',
+            ),
+            DeclareLaunchArgument(
+                "line_route_camera_stop",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "line_reverse_mode",
+                default_value="recorded_route",
+                choices=["recorded_route", "camera"],
+            ),
+            DeclareLaunchArgument(
+                "line_reverse_steering_sign",
+                default_value="-1.0",
+            ),
+            DeclareLaunchArgument(
+                "line_drive_direction",
+                default_value="forward",
+                choices=["forward", "reverse"],
+            ),
+            DeclareLaunchArgument(
+                "line_stop_marker_target_ratio",
+                default_value="0.5",
+            ),
+            DeclareLaunchArgument(
+                "line_show_window",
+                default_value="false",
+            ),
+            DeclareLaunchArgument(
+                "line_debug_preview",
+                default_value=LaunchConfiguration("line_show_window"),
+                description="订阅循迹调试大图并发布控制预览；默认跟随窗口开关",
+            ),
+            DeclareLaunchArgument(
+                "line_adaptive_exposure",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "line_image_forward_direction",
+                default_value="down",
+            ),
+            DeclareLaunchArgument(
+                "line_vehicle_reference_y_ratio",
+                default_value="-0.05",
+            ),
+            DeclareLaunchArgument(
+                "auto_start",
+                default_value="false",
+            ),
+            DeclareLaunchArgument(
+                "require_arm_ready",
+                default_value="false",
+            ),
+            DeclareLaunchArgument(
+                "check_devices_on_startup",
+                default_value="false",
+            ),
+            DeclareLaunchArgument(
+                "arm_control_start_delay",
+                default_value="5.0",
+            ),
+            DeclareLaunchArgument(
+                "start_chassis",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "use_velocity_mux",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "velocity_mux_timeout_sec",
+                default_value="0.15",
+            ),
+            DeclareLaunchArgument(
+                "chassis_pid_enabled",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "launch_arm_executor",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "arm_use_cartesian_path",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "start_arm_driver",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "cs_type",
+                default_value="ls65",
+            ),
+            DeclareLaunchArgument(
+                "robot_ip",
+                default_value="169.254.199.150",
+            ),
+            DeclareLaunchArgument(
+                "local_ip",
+                default_value="0.0.0.0",
+            ),
             DeclareLaunchArgument(
                 "chassis_params",
                 default_value=PathJoinSubstitution(
@@ -458,15 +642,39 @@ def generate_launch_description():
                     ]
                 ),
             ),
-            DeclareLaunchArgument("start_moveit", default_value="true"),
-            DeclareLaunchArgument("launch_rviz", default_value="false"),
-            DeclareLaunchArgument("launch_force_sensor", default_value="true"),
-            DeclareLaunchArgument("sensor_host", default_value="169.254.199.80"),
-            DeclareLaunchArgument("sensor_port", default_value="9001"),
+            DeclareLaunchArgument(
+                "start_moveit",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "launch_rviz",
+                default_value="false",
+            ),
+            DeclareLaunchArgument(
+                "launch_force_sensor",
+                default_value="true",
+            ),
+            DeclareLaunchArgument(
+                "sensor_host",
+                default_value="169.254.199.80",
+            ),
+            DeclareLaunchArgument(
+                "sensor_port",
+                default_value="9001",
+            ),
             # force_sensor 在 tool0 中的安装角度，单位为弧度。
-            DeclareLaunchArgument("sensor_roll", default_value="0.0"),
-            DeclareLaunchArgument("sensor_pitch", default_value="0.0"),
-            DeclareLaunchArgument("sensor_yaw", default_value="1.5707963267948966"),
+            DeclareLaunchArgument(
+                "sensor_roll",
+                default_value="0.0",
+            ),
+            DeclareLaunchArgument(
+                "sensor_pitch",
+                default_value="0.0",
+            ),
+            DeclareLaunchArgument(
+                "sensor_yaw",
+                default_value="1.5707963267948966",
+            ),
             DeclareLaunchArgument(
                 "workflow_file",
                 default_value=PathJoinSubstitution(
@@ -477,8 +685,11 @@ def generate_launch_description():
                     ]
                 ),
             ),
-            DeclareLaunchArgument('ros_discovery_range', default_value='LOCALHOST',
-                                 choices=['LOCALHOST', 'SUBNET', 'SYSTEM_DEFAULT', 'OFF']),
+            DeclareLaunchArgument(
+                'ros_discovery_range',
+                default_value='LOCALHOST',
+                choices=['LOCALHOST', 'SUBNET', 'SYSTEM_DEFAULT', 'OFF'],
+            ),
             SetEnvironmentVariable('ROS_AUTOMATIC_DISCOVERY_RANGE', LaunchConfiguration('ros_discovery_range')),
             velocity_mux,
             chassis,

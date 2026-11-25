@@ -45,8 +45,8 @@ def test_oline_recipe_reuses_motion_and_returns_only_after_remote_session(tmp_pa
     path.write_text(yaml.safe_dump(config))
     steps = WorkflowController.load_workflow(path)['steps']
     index = next(i for i, s in enumerate(steps) if s['action'] == 'camera_detection')
-    assert [s.get('name') for s in steps[index+1:index+3]] == [
-        'return_camera_intermediate', 'return_camera_via']
+    assert [s.get('name') for s in steps[index+1:index+4]] == [
+        'return_camera_waypoint_3', 'return_camera_waypoint_2', 'return_camera_via']
     assert config['workflow']['remote_detection_cycles'] is True
 
 

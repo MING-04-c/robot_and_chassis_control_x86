@@ -11,7 +11,10 @@ def generate_launch_description():
     return LaunchDescription([
         # Only the YAML filename is needed, for example ttyCH341USB0.yaml.
         # Absolute paths remain supported for compatibility.
-        DeclareLaunchArgument("config_file", default_value="serial.yaml"),
+        DeclareLaunchArgument(
+            "config_file",
+            default_value="serial.yaml",
+        ),
         DeclareLaunchArgument(
             "publish_wrench",
             default_value="false",

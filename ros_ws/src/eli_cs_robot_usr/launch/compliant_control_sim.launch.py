@@ -31,25 +31,36 @@ def generate_launch_description():
             moveit_cfg, "launch", "cs_moveit.launch.py"
         ])),
         launch_arguments={
-            "cs_type": "ls65", "use_fake_hardware": "true",
-            "use_sim_time": "true", "launch_rviz": LaunchConfiguration("launch_rviz"),
+            "cs_type": "ls65",
+            "use_fake_hardware": "true",
+            "use_sim_time": "true",
+            "launch_rviz": LaunchConfiguration("launch_rviz"),
             "launch_servo": "false",
         }.items(),
     )
     executor = Node(
-        package="eli_cs_robot_usr", executable="moveit_pose_executor",
-        name="moveit_pose_executor", output="screen",
+        package="eli_cs_robot_usr",
+        executable="moveit_pose_executor",
+        name="moveit_pose_executor",
+        output="screen",
         parameters=[
             PathJoinSubstitution([moveit_cfg, "config", "kinematics.yaml"]),
             PathJoinSubstitution([usr, "config", "initial_joint_pose.yaml"]),
-            {"planning_group": "cs_manipulator", "end_effector_link": "tool0",
-             "reference_frame": "base_link", "velocity_scaling": 0.2,
-             "acceleration_scaling": 0.2, "use_sim_time": True},
+            {
+                "planning_group": "cs_manipulator",
+                "end_effector_link": "tool0",
+                "reference_frame": "base_link",
+                "velocity_scaling": 0.2,
+                "acceleration_scaling": 0.2,
+                "use_sim_time": True,
+            },
         ],
     )
     admittance = Node(
-        package="eli_cs_robot_usr", executable="admittance_pose_controller",
-        name="admittance_controller", output="screen",
+        package="eli_cs_robot_usr",
+        executable="admittance_pose_controller",
+        name="admittance_controller",
+        output="screen",
         parameters=[
             PathJoinSubstitution([usr, "config", "compliant_sim.yaml"]),
             PathJoinSubstitution([moveit_cfg, "config", "kinematics.yaml"]),
@@ -60,23 +71,35 @@ def generate_launch_description():
         ],
     )
     coordinator = Node(
-        package="eli_cs_robot_usr", executable="staged_pose_coordinator",
-        name="staged_pose_coordinator", output="screen",
-        parameters=[PathJoinSubstitution([usr, "config", "compliant_sim.yaml"]),
-                    {"use_sim_time": True}],
+        package="eli_cs_robot_usr",
+        executable="staged_pose_coordinator",
+        name="staged_pose_coordinator",
+        output="screen",
+        parameters=[
+            PathJoinSubstitution([usr, "config", "compliant_sim.yaml"]),
+            {"use_sim_time": True},
+        ],
     )
     publisher = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(PathJoinSubstitution([usr, "launch", "pose_target_publisher.launch.py"])),
         launch_arguments={
             "target_topic": "/staged_pose_coordinator/target_poses",
-            "use_sim_time": "true", "interactive_input": "true",
-            "execute_after_input": "false", "execute_after_yaml": "false",
+            "use_sim_time": "true",
+            "interactive_input": "true",
+            "execute_after_input": "false",
+            "execute_after_yaml": "false",
             "angles_in_degrees": LaunchConfiguration("angles_in_degrees"),
         }.items(),
     )
     return LaunchDescription([
-        DeclareLaunchArgument("launch_rviz", default_value="true"),
-        DeclareLaunchArgument("angles_in_degrees", default_value="true"),
+        DeclareLaunchArgument(
+            "launch_rviz",
+            default_value="true",
+        ),
+        DeclareLaunchArgument(
+            "angles_in_degrees",
+            default_value="true",
+        ),
         GroupAction(actions=[simulation], scoped=True),
         GroupAction(actions=[moveit], scoped=True),
         executor, admittance, coordinator,

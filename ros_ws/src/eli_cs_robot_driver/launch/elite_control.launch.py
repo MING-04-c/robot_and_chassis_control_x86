@@ -17,7 +17,9 @@ def spawn_controllers(specifications, manager_timeout, parameter_file):
     Keep startup failure shutdown rather than continuing a partial startup.
     """
     spawners = [Node(
-        package="controller_manager", executable="spawner", output="screen",
+        package="controller_manager",
+        executable="spawner",
+        output="screen",
         arguments=[name, "--controller-manager", "/controller_manager",
                    "--controller-manager-timeout", manager_timeout,
                    "--param-file", parameter_file] + ([] if active else ["--inactive"]),
@@ -324,10 +326,13 @@ def launch_setup(context, *args, **kwargs):
 
     if use_fake_hardware.perform(context).lower() != 'true':
         nodes_to_start.append(Node(
-            package='eli_cs_robot_driver', executable='protective_stop_guard.py',
-            name='protective_stop_guard', output='screen',
+            package='eli_cs_robot_driver',
+            executable='protective_stop_guard.py',
+            name='protective_stop_guard',
+            output='screen',
             parameters=[{'recovery_force_limit_n': ParameterValue(
-                LaunchConfiguration('recovery_force_limit_n'), value_type=float)}]))
+                LaunchConfiguration('recovery_force_limit_n'), value_type=float)}],
+        ))
 
     auto_power = LaunchConfiguration('auto_power_on').perform(context).lower() == 'true'
     fake_hardware = use_fake_hardware.perform(context).lower() == 'true'
@@ -335,8 +340,10 @@ def launch_setup(context, *args, **kwargs):
         # 嵌套launch的参数作用域可能在异步上电结束前退出，保留本次驱动参数。
         driver_configurations = dict(context.launch_configurations)
         power_startup = Node(
-            package='eli_cs_robot_driver', executable='auto_power_on.py',
-            name='elite_auto_power_on', output='screen',
+            package='eli_cs_robot_driver',
+            executable='auto_power_on.py',
+            name='elite_auto_power_on',
+            output='screen',
             parameters=[{
                 'startup_timeout_sec': ParameterValue(LaunchConfiguration('power_on_timeout'), value_type=float),
                 'command_timeout_sec': ParameterValue(LaunchConfiguration('power_command_timeout'), value_type=float),
@@ -361,19 +368,34 @@ def launch_setup(context, *args, **kwargs):
 def generate_launch_description():
     declared_arguments = []
     declared_arguments.extend([
-        DeclareLaunchArgument('ros_discovery_range', default_value='LOCALHOST',
-                             choices=['LOCALHOST', 'SUBNET', 'SYSTEM_DEFAULT', 'OFF'],
-                             description='ROS发现范围；默认仅本机，厂商TCP/RTSI网口通信不受影响'),
-        DeclareLaunchArgument('recovery_force_limit_n', default_value='5.0',
-                             description='Maximum unbiased force norm allowed before confirmed recovery, in N'),
-        DeclareLaunchArgument('auto_power_on', default_value='true', choices=['true', 'false'],
-                             description='Automatically power on and release brakes before real robot controllers start'),
-        DeclareLaunchArgument('power_on_timeout', default_value='240.0',
-                             description='Total dashboard service/state startup timeout in seconds'),
+        DeclareLaunchArgument(
+            'ros_discovery_range',
+            default_value='LOCALHOST',
+            choices=['LOCALHOST', 'SUBNET', 'SYSTEM_DEFAULT', 'OFF'],
+            description='ROS发现范围；默认仅本机，厂商TCP/RTSI网口通信不受影响',
+        ),
+        DeclareLaunchArgument(
+            'recovery_force_limit_n',
+            default_value='5.0',
+            description='Maximum unbiased force norm allowed before confirmed recovery, in N',
+        ),
+        DeclareLaunchArgument(
+            'auto_power_on',
+            default_value='true',
+            choices=['true', 'false'],
+            description='Automatically power on and release brakes before real robot controllers start',
+        ),
+        DeclareLaunchArgument(
+            'power_on_timeout',
+            default_value='240.0',
+            description='Total dashboard service/state startup timeout in seconds',
+        ),
     ])
     declared_arguments.append(DeclareLaunchArgument(
-        'power_command_timeout', default_value='120.0',
-        description='Maximum wait for each blocking power_on/brake_release service in seconds'))
+        'power_command_timeout',
+        default_value='120.0',
+        description='Maximum wait for each blocking power_on/brake_release service in seconds',
+    ))
     # Elite CS robots specific arguments
     declared_arguments.append(
         DeclareLaunchArgument(
@@ -484,7 +506,8 @@ def generate_launch_description():
     )
     declared_arguments.append(
         DeclareLaunchArgument(
-            "controller_manager_log_level", default_value="info",
+            "controller_manager_log_level",
+            default_value="info",
             choices=["debug", "info", "warn", "error", "fatal"],
             description="controller_manager日志级别；启动失败时可设debug定位原因",
         )
@@ -510,10 +533,17 @@ def generate_launch_description():
             description="Activate loaded joint controller.",
         )
     )
-    declared_arguments.append(DeclareLaunchArgument("initial_positions_file", default_value=PathJoinSubstitution([
-        FindPackageShare("eli_cs_robot_description"), "config", "initial_positions.yaml"])))
+    declared_arguments.append(DeclareLaunchArgument(
+        "initial_positions_file",
+        default_value=PathJoinSubstitution([
+            FindPackageShare("eli_cs_robot_description"), "config", "initial_positions.yaml"]),
+    ))
     declared_arguments.append(
-        DeclareLaunchArgument("launch_rviz", default_value="true", description="Launch RViz?")
+        DeclareLaunchArgument(
+            "launch_rviz",
+            default_value="true",
+            description="Launch RViz?",
+        )
     )
     declared_arguments.append(
         DeclareLaunchArgument(

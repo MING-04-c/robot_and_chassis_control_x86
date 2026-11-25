@@ -28,6 +28,7 @@ from tf2_ros import TransformException
 from geminipro_camer_calibration.capture_geometry import frozen_probe_targets
 from geminipro_camer_calibration.geometry import to_pose, transform_matrix
 from geminipro_camer_calibration.live_tf import LiveRobotTransforms
+from industrial_pc_protocol import HK_CAPTURE_FILES, THREE_CAPTURE_FILES, hk_capture_manifest_sha256
 
 
 class StaleRobotTransform(ValueError):
@@ -345,17 +346,21 @@ class CameraDetectionTask(Node):
         self.published_at = monotonic()
         self.transition('WAIT_TARGETS', '等待检测器确认整组探针目标；保持同一记录原位')
 
-    def begin_capture(self):
+    def begin_capture(self, *, hk_only=False):
         self.snapshot.update(run_id=self.run_id, source=self.target_source,
+                             expected_capture_files=HK_CAPTURE_FILES if hk_only else THREE_CAPTURE_FILES,
                              frozen_at_ros_ns=self.get_clock().now().nanoseconds)
-        detail = ('已冻结拍照位姿，顺序采集 HK、RGB 和深度图并保存到本机'
-                  if self.target_source == 'local' else
-                  '已冻结拍照位姿，顺序采集并发送 HK、RGB 和深度图')
+        images = '海康图' if hk_only else 'HK、RGB 和深度图'
+        destination = '并保存到本机' if self.target_source == 'local' else '并发送至麒麟'
+        detail = f'已冻结拍照位姿，采集{images}{destination}'
         self.transition('CAPTURE', detail)
-        self.capture_process = subprocess.Popen([
+        command = [
             sys.executable, '-m', 'robot_task_control.final_capture',
             '--config', self.capture_config_file, '--run-id', self.run_id, '--allow-no-line-camera',
-        ], start_new_session=True)
+        ]
+        if hk_only:
+            command.append('--hk-only')
+        self.capture_process = subprocess.Popen(command, start_new_session=True)
 
     def finish_capture(self):
         if self.capture_process.poll() is None:
@@ -364,8 +369,11 @@ class CameraDetectionTask(Node):
             raise ValueError('拍照或发送失败，取消本轮；退出码='+str(self.capture_process.returncode))
         data = json.loads((self.storage/'.capture_index.json').read_text())
         record = data['sessions'][self.run_id]
-        rgbd = record.get('rgbd', {})
-        self.snapshot.update(capture_manifest_sha256=rgbd.get('capture_manifest_sha256'),
+        if self.snapshot.get('expected_capture_files') == HK_CAPTURE_FILES:
+            digest = hk_capture_manifest_sha256(self.run_id, record['files']['hk.jpg'])
+        else:
+            digest = record.get('rgbd', {}).get('capture_manifest_sha256')
+        self.snapshot.update(capture_manifest_sha256=digest,
                              image_directory=str(self.storage/record['directory']),
                              capture_name=record.get('capture_name', record['directory']))
         if self.target_source == 'local':

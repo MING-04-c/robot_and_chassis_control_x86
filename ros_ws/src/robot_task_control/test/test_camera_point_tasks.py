@@ -467,7 +467,7 @@ module.main()
                         approach_speed=.002, rate=20., contact_force=20., overload_force=40.,
                         base_frame='base_link', tool_frame='tool0', data_timeout=.3,
                         planning_group='cs_manipulator', approach_clearance=.02,
-                        max_penetration=.02, phase_timeout=120., velocity_scaling=.1,
+                        max_penetration=.02, phase_timeout=120., velocity_scaling=.1, return_velocity_scaling=.1,
                         acceleration_scaling=.1, initial_force_limit=5., home_joint_tolerance=.01)
         node.retry_context = None
         node.pre = np.eye(4)
@@ -483,6 +483,7 @@ module.main()
         node.descent_feedback.side_effect = lambda: controller.descent_feedback(node)
         node.axial_force.side_effect = lambda force: controller.axial_force(node, force)
         node.handle_force_sample.side_effect = lambda force: controller.handle_force_sample(node, force)
+        node.stop_admittance_contact.side_effect = lambda reason: controller.stop_admittance_contact(node, reason)
         node.rotation_ok.return_value = True
         node.in_workspace.return_value = True
         node.stamp_fresh.return_value = True
@@ -640,14 +641,16 @@ module.main()
         node.joints = JointState(name=list(JOINTS), position=[0.]*6, velocity=[0.]*6)
         node.joints.header.stamp.sec = 10
         node.state.side_effect = lambda phase, detail: setattr(node, 'phase', phase)
+        node.prepare_contact_stop_confirmation.side_effect = lambda: controller.prepare_contact_stop_confirmation(node)
         controller.request_moveit_force_stop(node)
         node.goal_handle = None
         self.assertEqual(node.phase, 'STOP_CONTACT')
-        self.assertFalse(controller.moveit_stop_ready(node))
+        self.assertFalse(controller.contact_stop_ready(node))
         node.joints.header.stamp.sec = 11
-        self.assertFalse(controller.moveit_stop_ready(node))
-        node.moveit_stop_since = monotonic()-.3
-        self.assertTrue(controller.moveit_stop_ready(node))
+        self.assertFalse(controller.contact_stop_ready(node))
+        self.assertFalse(controller.contact_stop_ready(node))
+        node.joints.header.stamp.nanosec = 200_000_000
+        self.assertTrue(controller.contact_stop_ready(node))
         # 动作已经返回，但机器人持续运动，同样必须超时退出，不能永远等停稳。
         node.since = monotonic()-6.
         node.last_status = monotonic()
@@ -718,12 +721,14 @@ module.main()
     def test_reverse_retract_then_return_to_same_recorded_home_for_each_point(self):
         from moveit_msgs.msg import Constraints, MoveItErrorCodes
         controller, node = self.probe_node()
+        node.cfg.update(velocity_scaling=.02, return_velocity_scaling=.10)
         node.orientation_path_constraints.return_value = Constraints()
         current = node.pre.copy()
         current[:3, 3] += node.axis*.03
         node.current_tool.return_value = current
         controller.retreat(node)
         request = node.cartesian.call_async.call_args.args[0]
+        self.assertAlmostEqual(request.max_velocity_scaling_factor, .02)
         point = request.waypoints[0].position
         np.testing.assert_allclose([point.x, point.y, point.z], node.pre[:3, 3])
         result = MagicMock()
@@ -731,6 +736,12 @@ module.main()
         node.wait.call_args.args[1](result)
         self.assertIs(node.action.call_args.args[2], node.return_home)
         node.initial_joints = node.joints
+        node.motion_request.side_effect = lambda: controller.motion_request(node)
+        for initial_return, scale in ((False, .10), (True, .02)):
+            controller.return_home_joints(node, initial=initial_return)
+            request = node.action.call_args.args[1].request
+            self.assertAlmostEqual(request.max_velocity_scaling_factor, scale)
+            self.assertAlmostEqual(request.max_acceleration_scaling_factor, node.cfg['acceleration_scaling'])
         initial = list(node.initial_joints.position)
         node.completed_points, node.point_index = 0, 0
         node.batch = [(node.pre.copy(), node.final.copy())]*2

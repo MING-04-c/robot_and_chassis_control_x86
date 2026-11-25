@@ -29,9 +29,8 @@ def test_real_cartesian_targets_match_preview_in_both_directions(mode):
                      else 'config/diagnostics/arrival_detect.yaml')
         data = yaml.safe_load(path.read_text())
     moves = [step for step in data['workflow']['steps'] if step['action'] == 'arm_move']
-    expected = preview['waypoint_poses']
-    poses = [expected['to_camera_via'], expected['to_camera_intermediate'],
-             preview['photo_pose'], expected['to_camera_intermediate'], expected['to_camera_via']]
+    expected = list(preview['waypoint_poses'].values())
+    poses = [*expected, preview['photo_pose'], *reversed(expected)]
     assert len(moves) == len(poses)
     for step, pose in zip(moves, poses):
         assert step['frame_id'] == 'base_link'
@@ -51,7 +50,7 @@ def test_real_transition2_has_forward_and_reverse_order(name):
     names = [step.get('name') for step in steps]
     assert names.index('to_transition_2') == names.index('to_transition')+1
     assert names.index('return_transition_2')+1 == names.index('return_transition')
-    assert names.index('return_camera_intermediate') < names.index('return_camera_via') < names.index('return_transition_2')
+    assert names.index('return_camera_waypoint_3') < names.index('return_camera_waypoint_2') < names.index('return_camera_via') < names.index('return_transition_2')
 
 
 def test_oline_inherits_transition2_without_changing_remote_session_gate():
@@ -71,11 +70,11 @@ def test_synced_camera_and_clearance_keep_real_slowdown_and_force_guards():
         assert data['camera_detection_task']['ros__parameters']['camera_points_mm'] == preview['camera_points_mm']
     detect = main['detect_controller']['ros__parameters']
     assert detect['approach_clearance'] == preview['approach_clearance'] == .03
-    assert detect['approach_speed'] == .003
-    assert detect['contact_approach_speed'] == .001
-    assert detect['retract_speed'] == .008
+    assert detect['approach_speed'] == .010
+    assert detect['contact_approach_speed'] == .005
+    assert detect['retract_speed'] == .016
     assert detect['hold_seconds'] == 2.0
-    assert detect['velocity_scaling'] == detect['acceleration_scaling'] == .01
+    assert detect['velocity_scaling'] == .02 and detect['acceleration_scaling'] == .01
     assert (detect['initial_force_limit'], detect['preposition_force_limit'],
             detect['contact_force'], detect['overload_force']) == (15., 25., 20., 25.)
     remote = load_oline_config(ROOT/'config/robot_task_oline.yaml')

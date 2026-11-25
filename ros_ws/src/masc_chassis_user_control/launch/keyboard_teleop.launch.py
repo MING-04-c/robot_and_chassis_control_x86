@@ -28,28 +28,61 @@ def generate_launch_description():
     except (OSError, ValueError):
         terminal = ''
     return LaunchDescription([
-        DeclareLaunchArgument('start_driver', default_value='true',
-                              description='一起启动底盘驱动；已有驱动时false'),
-        DeclareLaunchArgument('show_window', default_value='true', choices=['true', 'false'],
-                              description='显示底盘相机预览；false时不启动相机'),
-        DeclareLaunchArgument('camera_device', default_value=(
-            '/dev/v4l/by-id/'
-            'usb-Sonix_Technology_Co.__Ltd._USB_2.0_Camera_SN0001-video-index0'),
-            description='底盘USB相机设备，不自动回退到笔记本摄像头'),
-        DeclareLaunchArgument('linear_speed', default_value='0.075', description='平移速度m/s，0.01～0.3'),
-        DeclareLaunchArgument('angular_speed', default_value='0.2', description='旋转速度rad/s，0.05～0.8'),
-        DeclareLaunchArgument('key_timeout', default_value='0.6', description='无移动按键后停车秒数'),
-        DeclareLaunchArgument('terminal_device', default_value=terminal, description='自动取当前交互终端'),
-        DeclareLaunchArgument('cmd_vel_topic', default_value='/cmd_vel'),
-        DeclareLaunchArgument('driver_params', default_value=os.path.join(
-            driver, 'config', 'ros2', 'driver_params.yaml')),
+        DeclareLaunchArgument(
+            'start_driver',
+            default_value='true',
+            description='一起启动底盘驱动；已有驱动时false',
+        ),
+        DeclareLaunchArgument(
+            'show_window',
+            default_value='true',
+            choices=['true', 'false'],
+            description='显示底盘相机预览；false时不启动相机',
+        ),
+        DeclareLaunchArgument(
+            'camera_device',
+            default_value=(
+                '/dev/v4l/by-id/'
+                'usb-Sonix_Technology_Co.__Ltd._USB_2.0_Camera_SN0001-video-index0'),
+            description='底盘USB相机设备，不自动回退到笔记本摄像头',
+        ),
+        DeclareLaunchArgument(
+            'linear_speed',
+            default_value='0.075',
+            description='平移速度m/s，0.01～0.3',
+        ),
+        DeclareLaunchArgument(
+            'angular_speed',
+            default_value='0.2',
+            description='旋转速度rad/s，0.05～0.8',
+        ),
+        DeclareLaunchArgument(
+            'key_timeout',
+            default_value='0.6',
+            description='无移动按键后停车秒数',
+        ),
+        DeclareLaunchArgument(
+            'terminal_device',
+            default_value=terminal,
+            description='自动取当前交互终端',
+        ),
+        DeclareLaunchArgument(
+            'cmd_vel_topic',
+            default_value='/cmd_vel',
+        ),
+        DeclareLaunchArgument(
+            'driver_params',
+            default_value=os.path.join(
+                driver, 'config', 'ros2', 'driver_params.yaml'),
+        ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(driver, 'launch', 'masc_chassis_ros_driver.launch.py')),
             condition=IfCondition(LaunchConfiguration('start_driver')),
             launch_arguments={
                 'enable_pid': 'false', 'cmd_vel_topic': LaunchConfiguration('cmd_vel_topic'),
                 'driver_params': LaunchConfiguration('driver_params'),
-            }.items()),
+            }.items(),
+        ),
         GroupAction([
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(os.path.join(
@@ -60,16 +93,21 @@ def generate_launch_description():
                     'video_device': LaunchConfiguration('camera_device'),
                     'camera_frame': 'line_camera_optical_frame',
                     'max_processing_fps': '8.0', 'publish_compressed': 'false',
-                }.items()),
+                }.items(),
+            ),
         ], condition=IfCondition(LaunchConfiguration('show_window')), scoped=True),
-        Node(package='masc_chassis_user_control', executable='keyboard_teleop_node.py',
-             name='keyboard_teleop', output='screen',
-             on_exit=[EmitEvent(event=Shutdown(reason='Keyboard controller exited'))],
-             parameters=[{
-                 'terminal_device': LaunchConfiguration('terminal_device'),
-                 'cmd_vel_topic': LaunchConfiguration('cmd_vel_topic'),
-                 'linear_speed': ParameterValue(LaunchConfiguration('linear_speed'), value_type=float),
-                 'angular_speed': ParameterValue(LaunchConfiguration('angular_speed'), value_type=float),
-                 'key_timeout': ParameterValue(LaunchConfiguration('key_timeout'), value_type=float),
-             }]),
+        Node(
+            package='masc_chassis_user_control',
+            executable='keyboard_teleop_node.py',
+            name='keyboard_teleop',
+            output='screen',
+            on_exit=[EmitEvent(event=Shutdown(reason='Keyboard controller exited'))],
+            parameters=[{
+                'terminal_device': LaunchConfiguration('terminal_device'),
+                'cmd_vel_topic': LaunchConfiguration('cmd_vel_topic'),
+                'linear_speed': ParameterValue(LaunchConfiguration('linear_speed'), value_type=float),
+                'angular_speed': ParameterValue(LaunchConfiguration('angular_speed'), value_type=float),
+                'key_timeout': ParameterValue(LaunchConfiguration('key_timeout'), value_type=float),
+            }],
+        ),
     ])

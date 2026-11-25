@@ -29,7 +29,7 @@ from industrial_pc_heartbeat import HeartbeatWatch
 from std_srvs.srv import Trigger
 
 from industrial_pc_protocol import (
-    ProtocolError, authenticate, canonical, envelope, load_key, read_message,
+    ProtocolError, authenticate, canonical, envelope, expected_capture_files, load_key, read_message,
     validate_result, validate_thickness, validate_detection_result, validate_thickness_request, validate_command, validate_heartbeat, validate_hello, decode, write_message,
 )
 
@@ -354,9 +354,15 @@ class IndustrialPC(Node):
         if action == 'capture_saved':
             camera = self.robot_status()['camera_detection']
             data = camera['data'] or {}
+            try:
+                expected = expected_capture_files(data)
+            except ProtocolError as error:
+                self.finish_command(identity, self.ack(False, message_id=identity, reason=str(error)))
+                return True
             if (not camera['fresh'] or data.get('state') != 'WAIT_SAVED'
                     or data.get('run_id') != payload['capture_set_id']
-                    or data.get('capture_manifest_sha256') != payload['capture_manifest_sha256']):
+                    or data.get('capture_manifest_sha256') != payload['capture_manifest_sha256']
+                    or set(payload['files_sha256']) != set(expected)):
                 self.finish_command(identity, self.ack(False, message_id=identity, reason='照片保存确认与当前等待批次不匹配'))
             else:
                 self.capture_saved_pub.publish(String(data=canonical(payload).decode()))

@@ -176,8 +176,22 @@ def test_modes_keep_shared_protection_and_select_only_requested_steps(tmp_path, 
             stationed = [step['action'] for step in flow['station_steps']]
             assert stationed[0] == 'wait_chassis_stopped'
             assert stationed.count('camera_detection') == 1
-            assert stationed.count('arm_move') == 5
+            assert stationed.count('arm_move') == 7
             assert 'line_follow' not in stationed
+            capture = actions.index('final_capture')
+            waypoint_3, waypoint_2, waypoint_1 = flow['steps'][capture+1:capture+4]
+            assert [step['name'] for step in (waypoint_3, waypoint_2, waypoint_1)] == [
+                'return_camera_waypoint_3', 'return_camera_waypoint_2', 'return_camera_via']
+            assert waypoint_2['target_pose'] == dict(
+                position_mode='absolute', position=[0., .668, .680], orientation=[-87., -4., -10.])
+            for station_steps, capture_action in ((flow['steps'], 'final_capture'),
+                                                  (flow['station_steps'], 'camera_detection')):
+                station_capture = next(i for i, step in enumerate(station_steps) if step['action'] == capture_action)
+                assert [step['target_pose'] for step in station_steps[station_capture+1:station_capture+4]] == [
+                    waypoint_3['target_pose'], waypoint_2['target_pose'], waypoint_1['target_pose']]
+                assert [step['target_pose'] for step in station_steps[station_capture-4:station_capture-1]] == [
+                    waypoint_1['target_pose'], waypoint_2['target_pose'], waypoint_3['target_pose']]
+            assert flow['steps'][capture+4]['posture'] == 'detection_ready_2'
         else:
             assert config['workflow']['steps'] == original['workflow']['steps']
     assert original['camera_detection_task']['ros__parameters']['target_source'] == 'local'

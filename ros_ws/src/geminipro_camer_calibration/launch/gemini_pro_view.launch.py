@@ -28,7 +28,10 @@ def generate_launch_description():
         "serial_number": "",
     }
     declarations = [
-        DeclareLaunchArgument(name, default_value=value)
+        DeclareLaunchArgument(
+            name,
+            default_value=value,
+        )
         for name, value in defaults.items()
     ]
     viewer = Node(

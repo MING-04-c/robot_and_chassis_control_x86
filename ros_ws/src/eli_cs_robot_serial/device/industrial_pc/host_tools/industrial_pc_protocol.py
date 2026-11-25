@@ -13,6 +13,24 @@ import struct
 PROTOCOL = "paint_v54_camera_coordinates_tcp_v1"
 MAX_MESSAGE_BYTES = 262144
 FRAME = "CAMERA_PINHOLE_PRELIMINARY"
+THREE_CAPTURE_FILES = ('hk.jpg', 'rgb.png', 'depth.png')
+HK_CAPTURE_FILES = ('hk.jpg',)
+
+
+def expected_capture_files(status):
+    """旧状态默认三图；只有终点拍照任务可声明单张海康图。"""
+    names = status.get('expected_capture_files', THREE_CAPTURE_FILES)
+    if isinstance(names, (list, tuple)) and all(isinstance(name, str) for name in names):
+        if len(names) == len(THREE_CAPTURE_FILES) and set(names) == set(THREE_CAPTURE_FILES):
+            return THREE_CAPTURE_FILES
+        if tuple(names) == HK_CAPTURE_FILES and status.get('station_role') == 'terminal_photo':
+            return HK_CAPTURE_FILES
+    raise ProtocolError('当前任务声明的拍照文件清单无效')
+
+
+def hk_capture_manifest_sha256(capture_set_id, hk_sha256):
+    manifest = {'capture_set_id': capture_set_id, 'files_sha256': {'hk.jpg': hk_sha256}}
+    return hashlib.sha256(canonical(manifest)).hexdigest()
 
 
 def validate_heartbeat(payload):
@@ -61,6 +79,21 @@ def validate_command(payload):
     if not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", identity):
         raise ProtocolError("message_id 缺失或无效")
     schema = payload.get("schema")
+    if schema == 'paint_robot_capture_saved_v1':
+        if set(payload) != {'schema', 'message_id', 'capture_set_id', 'capture_manifest_sha256', 'files_sha256'}:
+            raise ProtocolError('照片保存确认字段无效')
+        if not isinstance(payload['capture_set_id'], str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', payload['capture_set_id']):
+            raise ProtocolError('照片保存批次无效')
+        files = payload['files_sha256']
+        if not isinstance(files, dict) or set(files) not in (set(THREE_CAPTURE_FILES), set(HK_CAPTURE_FILES)):
+            raise ProtocolError('照片保存确认必须包含海康单图或 HK、RGB、深度三图')
+        for value in [payload['capture_manifest_sha256'], *files.values()]:
+            if not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value):
+                raise ProtocolError('照片保存SHA256无效')
+        if (len(files) == 1 and payload['capture_manifest_sha256'] !=
+                hk_capture_manifest_sha256(payload['capture_set_id'], files['hk.jpg'])):
+            raise ProtocolError('海康单图保存清单哈希不匹配')
+        return 'capture_saved'
     if schema == "paint_robot_status_request_v1":
         if set(payload) == {"schema", "message_id"}:
             return 'status'

@@ -161,7 +161,7 @@ def load_task_config(path):
         raise ValueError('Orientation selection conflicts with lock_tool_orientation')
     for name, params in (('arm_joint_postures', node_parameters(document, 'arm_joint_postures')),
                          ('detect_controller', detect)):
-        for key in ('velocity_scaling', 'acceleration_scaling'):
+        for key in ('velocity_scaling', 'acceleration_scaling', 'return_velocity_scaling'):
             if key in params:
                 positive(params[key], name+'.'+key)
                 limit = .3 if name == 'arm_joint_postures' else 1.

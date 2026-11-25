@@ -22,17 +22,35 @@ def launch_setup(context):
     def cleanup(_context):
         recipe.unlink(missing_ok=True)
         return []
-    include = IncludeLaunchDescription(PythonLaunchDescriptionSource(PathJoinSubstitution([
-        FindPackageShare('robot_task_control'), 'launch', 'robot_task.launch.py'])),
-        launch_arguments={'config_file': str(recipe), 'oline_mode': 'true',
-                          'validate_only': LaunchConfiguration('validate_only')}.items())
+    include = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(PathJoinSubstitution([
+            FindPackageShare('robot_task_control'),
+            'launch',
+            'robot_task.launch.py',
+        ])),
+        launch_arguments={
+            'config_file': str(recipe),
+            'oline_mode': 'true',
+            'validate_only': LaunchConfiguration('validate_only'),
+        }.items(),
+    )
     return [RegisterEventHandler(OnShutdown(on_shutdown=[OpaqueFunction(function=cleanup)])), include]
 
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument('config_file', default_value=PathJoinSubstitution([
-            FindPackageShare('robot_task_control'), 'config', 'robot_task_oline.yaml'])),
-        DeclareLaunchArgument('validate_only', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument(
+            'config_file',
+            default_value=PathJoinSubstitution([
+                FindPackageShare('robot_task_control'),
+                'config',
+                'robot_task_oline.yaml',
+            ]),
+        ),
+        DeclareLaunchArgument(
+            'validate_only',
+            default_value='false',
+            choices=['true', 'false'],
+        ),
         OpaqueFunction(function=launch_setup),
     ])

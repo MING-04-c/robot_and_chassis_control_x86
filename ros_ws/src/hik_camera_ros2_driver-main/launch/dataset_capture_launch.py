@@ -19,7 +19,9 @@ def generate_launch_description():
     )
 
     declare_log_level_cmd = DeclareLaunchArgument(
-        "log_level", default_value="info", description="log level"
+        "log_level",
+        default_value="info",
+        description="log level",
     )
 
     start_capture_cmd = Node(

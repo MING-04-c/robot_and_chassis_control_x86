@@ -57,9 +57,12 @@ JOINTS = [
     "wrist_3_joint",
 ]
 
-MEASUREMENT_PHASES = frozenset((
-    'ARM_DESCEND', 'DESCEND', 'COMPLIANT_HOLD', 'MOVEIT_WAIT_CONTACT',
-    'MOVEIT_PLAN_DESCENT', 'MOVEIT_DESCEND', 'VERIFY_MOVEIT_SEGMENT', 'STOP_CONTACT', 'HOLD'))
+ADMITTANCE_APPROACH_PHASES = frozenset(('DESCEND', 'COMPLIANT_HOLD'))
+MOVEIT_APPROACH_PHASES = frozenset((
+    'MOVEIT_WAIT_CONTACT', 'MOVEIT_PLAN_DESCENT', 'MOVEIT_DESCEND', 'VERIFY_MOVEIT_SEGMENT'))
+MEASUREMENT_PHASES = ADMITTANCE_APPROACH_PHASES | MOVEIT_APPROACH_PHASES | {
+    'ARM_DESCEND', 'STOP_CONTACT', 'HOLD',
+}
 
 
 def limit_tool_speed(trajectory, positions, speed):
@@ -165,6 +168,7 @@ class DetectController(Node):
             "initial_force_limit": 5.0,
             "preposition_force_limit": 25.0,
             "hold_seconds": 5.0,
+            "retract_on_new_measurement": False,
             "approach_axis": "base_negative_z",
             "continue_until_contact": False,
             "joint_postures_enabled": False,
@@ -195,10 +199,11 @@ class DetectController(Node):
             "workspace_max": [1.0, 1.0, 1.5],
         }
         self.cfg = {k: self.declare_parameter(k, v).value for k, v in defaults.items()}
-        # 未设置分段速度的旧配置保持原有接近/撤离速度。
+        # 旧配置未单独设置分段速度时，沿用原有速度。
         for key, fallback in (
             ('contact_approach_speed', self.cfg['approach_speed']),
             ('retract_speed', min(0.005, float(self.cfg['approach_speed']))),
+            ('return_velocity_scaling', self.cfg['velocity_scaling']),
         ):
             self.cfg[key] = self.declare_parameter(key, fallback).value
         for key in ('approach_speed', 'contact_approach_speed', 'retract_speed'):
@@ -263,8 +268,8 @@ class DetectController(Node):
             raise ValueError('preposition_force_limit 必须为正数且不高于 overload_force')
         if self.cfg["target_source"] not in ("camera", "fixed"):
             raise ValueError("target_source 必须是 camera 或 fixed")
-        for key in ("velocity_scaling", "acceleration_scaling"):
-            if self.cfg[key] > 1:
+        for key in ("velocity_scaling", "acceleration_scaling", "return_velocity_scaling"):
+            if not 0 < self.cfg[key] <= 1:
                 raise ValueError(f"{key} 必须在 (0,1] 内")
         low, high = np.array(self.cfg["workspace_min"]), np.array(
             self.cfg["workspace_max"]
@@ -312,9 +317,9 @@ class DetectController(Node):
         self.last_status = 0.0
         self.stop_future = None
         self.contact_stop_requested = False
-        self.moveit_stop_since = None
-        self.moveit_stop_reference = None
-        self.moveit_stop_joint_stamp = None
+        self.contact_stop_since_ns = None
+        self.contact_stop_reference = None
+        self.contact_stop_joint_stamp = None
         namespace = self.cfg["admittance_namespace"].rstrip("/")
         self.target_pub = self.create_publisher(
             PoseStamped, namespace + "/tracking_target_pose", 10
@@ -823,9 +828,7 @@ class DetectController(Node):
                         return
                     # 停止触发不等待低通滤波追上实际受力；仅最后接近阶段按轴向力停止。
                     # 停止方法会使旧异步规划回调失效，并立即请求取消已接受轨迹。
-                    if (self.active and self.phase in (
-                            'MOVEIT_PLAN_DESCENT', 'MOVEIT_DESCEND', 'VERIFY_MOVEIT_SEGMENT',
-                            'MOVEIT_WAIT_CONTACT')
+                    if (self.active and self.phase in MOVEIT_APPROACH_PHASES
                             and self.axial_force(transformed) >= self.cfg['contact_force']):
                         self.request_moveit_force_stop()
                     alpha = float(self.cfg["force_filter_alpha"])
@@ -895,14 +898,10 @@ class DetectController(Node):
         if self.axial_force(values) < self.cfg["contact_force"]:
             return
         mode = self.cfg.get("touch_control_mode", "admittance")
-        if mode == "admittance" and self.phase in ("DESCEND", "COMPLIANT_HOLD"):
+        if mode == "admittance" and self.phase in ADMITTANCE_APPROACH_PHASES:
             # 在收到力回调时立即停止，不等待下一次推进定时器。
-            self.operation = None
-            self.state("STOP_CONTACT", "已达到接近轴方向的接触力阈值，停止导纳输出")
-            self.set_enabled(False, self.begin_hold)
-        elif mode == "moveit_force_guard" and self.phase in (
-                "MOVEIT_PLAN_DESCENT", "MOVEIT_DESCEND", "VERIFY_MOVEIT_SEGMENT",
-                "MOVEIT_WAIT_CONTACT"):
+            self.stop_admittance_contact("已达到接近轴方向的接触力阈值")
+        elif mode == "moveit_force_guard" and self.phase in MOVEIT_APPROACH_PHASES:
             self.request_moveit_force_stop()
 
     def fresh(self):
@@ -1503,8 +1502,6 @@ class DetectController(Node):
         self.command = current.copy()
         self.line_start = current.copy()
         self.contact_stop_requested = False
-        self.moveit_stop_since = None
-        self.moveit_stop_reference = None
         self.axis = self.direction_for(current)
         delta = self.final[:3, 3]-current[:3, 3]
         self.nominal_distance = float(np.dot(delta, self.axis))
@@ -1539,12 +1536,17 @@ class DetectController(Node):
 
     def begin_hold(self):
         self.contact = self.current_tool()
-        self.state("HOLD", f'停止位置推进，保持 {self.cfg["hold_seconds"]} 秒')
+        have_measurement = self.cfg.get("retract_on_new_measurement", False) and self.thickness_result is not None
+        detail = ('已收到本点新的测厚读数，准备撤离' if have_measurement else
+                  f'停止位置推进，等待读数最多 {self.cfg["hold_seconds"]} 秒')
+        self.state("HOLD", detail)
         message = PoseStamped()
         message.header.frame_id = self.cfg["base_frame"]
         message.header.stamp = self.get_clock().now().to_msg()
         message.pose = to_pose(self.contact @ self.mounting)
         self.contact_pub.publish(message)
+        if have_measurement:
+            return
         if self.measure_pub.get_subscription_count():
             self.measure_pub.publish(Empty())
         else:
@@ -1552,38 +1554,54 @@ class DetectController(Node):
                 "测厚采集节点未连接：本次仅执行接触保持，不会生成真实厚度读数"
             )
 
-    def request_moveit_force_stop(self):
+    def stop_admittance_contact(self, reason):
+        self.operation = None
+        self.state("STOP_CONTACT", f"{reason}，停止导纳输出")
+        confirm = (self.prepare_contact_stop_confirmation
+                   if self.cfg.get("retract_on_new_measurement", False) else self.begin_hold)
+        self.set_enabled(False, confirm)
+
+    def request_moveit_force_stop(self, reason=None):
         """取消当前普通 MoveIt 轨迹；动作确认结束后进入保持阶段。"""
         if self.contact_stop_requested or self.phase in ("HOLD", "STOP_CONTACT"):
             return
         self.contact_stop_requested = True
-        self.moveit_stop_joint_stamp = Time.from_msg(self.joints.header.stamp).nanoseconds
-        self.moveit_stop_since = None
-        self.moveit_stop_reference = None
+        self.prepare_contact_stop_confirmation()
         self.generation += 1
         self.operation = None
         if self.goal_handle is not None:
             self.goal_handle.cancel_goal_async()
             self.goal_handle = None
-        self.state("STOP_CONTACT", f"达到{self.cfg['contact_force']:g}N，取消当前 MoveIt 轨迹并等待停止确认")
+        reason = reason or f"达到{self.cfg['contact_force']:g}N"
+        self.state("STOP_CONTACT", f"{reason}，取消当前 MoveIt 轨迹并等待停止确认")
 
-    def moveit_stop_ready(self):
-        # 只使用取消之后的新关节反馈，不能把取消前的静止快照当成已经停稳。
-        if (self.moveit_stop_joint_stamp is None or
-                Time.from_msg(self.joints.header.stamp).nanoseconds <= self.moveit_stop_joint_stamp):
-            self.moveit_stop_since = None
+    def prepare_contact_stop_confirmation(self):
+        self.contact_stop_joint_stamp = Time.from_msg(self.joints.header.stamp).nanoseconds
+        self.contact_stop_since_ns = None
+        self.contact_stop_reference = None
+
+    def contact_stop_ready(self):
+        # 要用停止请求后的新关节反馈证明持续停稳，重复同一帧不能累加时间。
+        stamp = Time.from_msg(self.joints.header.stamp).nanoseconds
+        if self.contact_stop_joint_stamp is None or stamp <= self.contact_stop_joint_stamp:
+            self.contact_stop_since_ns = None
+            self.contact_stop_reference = None
             return False
         positions = np.array([
             self.joints.position[self.joints.name.index(j)] for j in JOINTS
         ])
         moving = len(self.joints.velocity) == len(self.joints.name) and any(
             abs(self.joints.velocity[self.joints.name.index(j)]) > 0.01 for j in JOINTS)
-        if (self.moveit_stop_reference is None or moving or
-                np.max(np.abs(positions - self.moveit_stop_reference)) > 0.0005):
-            self.moveit_stop_reference = positions
-            self.moveit_stop_since = monotonic()
+        if moving:
+            self.contact_stop_since_ns = None
+            self.contact_stop_reference = None
             return False
-        return self.moveit_stop_since is not None and monotonic() - self.moveit_stop_since >= 0.2
+        if (self.contact_stop_reference is None or
+                np.max(np.abs(positions - self.contact_stop_reference)) > 0.0005):
+            self.contact_stop_reference = positions
+            self.contact_stop_since_ns = stamp
+            return False
+        return stamp - self.contact_stop_since_ns >= 200_000_000
 
     def verify_moveit_segment(self):
         self.moveit_segment_finished = self.get_clock().now()
@@ -1830,6 +1848,8 @@ class DetectController(Node):
         self.state('RETURN', '按关节角度返回行驶原位' if self.cfg.get('joint_postures_enabled', False)
                    else '规划返回任务开始时的六轴关节位置')
         goal = self.motion_request()
+        if not initial:
+            goal.request.max_velocity_scaling_factor = self.cfg['return_velocity_scaling']
         goal.request.path_constraints = Constraints()
         positions = [self.initial_joints.position[self.initial_joints.name.index(j)] for j in JOINTS]
         goal.request.goal_constraints = [joint_constraints(positions)]
@@ -1887,10 +1907,6 @@ class DetectController(Node):
                 and monotonic() - self.since > self.cfg["phase_timeout"]
             ):
                 raise RuntimeError("当前阶段超时")
-            if self.phase in ("DESCEND", "COMPLIANT_HOLD"):
-                # 等待增量 IK 或实际到位时，持续发送上一个已验证目标；不增加行程。
-                # 数据断流、超载和阶段超时仍由前面的检查和力回调立即停止。
-                self.publish_target(self.command)
             if self.phase == "MOVEIT_DESCEND":
                 current = self.current_tool()
                 delta = current[:3, 3] - self.line_start[:3, 3]
@@ -1901,21 +1917,37 @@ class DetectController(Node):
                     raise RuntimeError('MoveIt 接近过程中发生横向偏移或姿态超限')
                 if distance > limit + self.cfg['pose_tolerance']:
                     raise RuntimeError('MoveIt 接近过程中实际探入行程超过限制')
+            retract_for_measurement = (self.cfg.get("retract_on_new_measurement", False) and
+                                       self.thickness_result is not None)
+            if self.phase in ADMITTANCE_APPROACH_PHASES:
+                if retract_for_measurement:
+                    self.descent_feedback()
+                    self.stop_admittance_contact("已收到本点新的测厚读数")
+                    return
+                # 等待增量 IK 或实际到位时，维持上一个已验证目标。
+                self.publish_target(self.command)
+            elif retract_for_measurement and self.phase in MOVEIT_APPROACH_PHASES:
+                self.request_moveit_force_stop("已收到本点新的测厚读数")
+                return
             if self.operation:
                 future, callback, since, timeout, generation = self.operation
                 if future.done():
+                    finishing_descent_increment = self.phase == 'DESCEND'
                     self.operation = None
                     if generation == self.generation:
                         callback(future.result())
+                        # 校验完这一增量后同拍开始校验下一步，避免固定每两拍才推进一次。
+                        if finishing_descent_increment and self.phase == 'DESCEND' and self.operation is None:
+                            self.descend_step()
                 elif monotonic() - since > timeout:
                     raise RuntimeError("服务或动作响应超时")
                 return
-            if self.phase == "STOP_CONTACT" and self.touch_control_mode == "moveit_force_guard":
+            if self.phase == "STOP_CONTACT":
                 if monotonic() - self.since > self.cfg["service_timeout"]:
-                    raise RuntimeError("接触停止后的 MoveIt 轨迹取消或停稳确认超时")
+                    raise RuntimeError("接触停止后的关节停稳确认超时")
                 if self.outstanding_actions:
                     return
-                if self.moveit_stop_ready():
+                if self.contact_stop_ready():
                     self.begin_hold()
                 return
             if self.phase == "ARM_DESCEND" and monotonic() - self.since > 0.2:
@@ -1960,7 +1992,7 @@ class DetectController(Node):
                 self.verify_moveit_descent()
             elif (
                 self.phase == "HOLD"
-                and monotonic() - self.since >= self.cfg["hold_seconds"]
+                and (retract_for_measurement or monotonic() - self.since >= self.cfg["hold_seconds"])
             ):
                 self.retreat()
         except RetryableApproachError as error:

@@ -57,8 +57,14 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
-        DeclareLaunchArgument("cs_type", default_value="ls65"),
-        DeclareLaunchArgument("launch_rviz", default_value="false"),
+        DeclareLaunchArgument(
+            "cs_type",
+            default_value="ls65",
+        ),
+        DeclareLaunchArgument(
+            "launch_rviz",
+            default_value="false",
+        ),
         DeclareLaunchArgument(
             "initial_joint_controller",
             default_value="joint_trajectory_controller",

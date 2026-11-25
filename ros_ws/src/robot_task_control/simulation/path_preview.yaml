@@ -1,7 +1,7 @@
 # 仅仿真参数：本文件的覆盖不会回写真机配置。改后需重启预览。
 workflow_file: ../config/diagnostics/arrival_detect.yaml
 task_config_file: ../config/robot_task.yaml
-# 仿真继续使用 MoveIt，不启用力传感器导纳；到名义点速度2.5 mm/s、撤离上限3 mm/s，继承上述主配置。
+# 仿真使用 MoveIt 预览路径，接近和撤离速度继承上述主配置。
 initial_posture: travel
 # 相机坐标系下的探针检测目标，单位毫米；不是基座XYZ，也不是拍照位。
 # 多点写成 [x1, y1, z1, x2, y2, z2]；删掉此项才改为继承工作流测试点。
@@ -24,7 +24,10 @@ waypoint_poses:
   to_camera_via:  # 中间点一；回程在中间点二之后经过
     position: [-0.435, 0.254, 0.720]
     orientation: [-90.0, 0.0, 45]
-  to_camera_intermediate:  # 中间点二；回程从拍照位先返回这里
+  to_camera_waypoint_2:
+    position: [0.000, 0.668, 0.680]
+    orientation: [-87.0, -4.0, -10.0]
+  to_camera_waypoint_3:  # 回程从拍照位先返回这里
     position: [0.110, 0.450, 0.600]
     orientation: [180.0, 0.0, -25.0]
   # 新增中间点：取消下面三行注释，并按实际需要填写点位（不是已验证推荐点）。

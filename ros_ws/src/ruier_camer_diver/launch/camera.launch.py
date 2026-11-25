@@ -12,8 +12,14 @@ def generate_launch_description():
         get_package_share_directory("ruier_camer_diver"), "config", "camera.yaml"
     )
     return LaunchDescription([
-        DeclareLaunchArgument("params_file", default_value=default_config),
-        DeclareLaunchArgument("namespace", default_value="camera"),
+        DeclareLaunchArgument(
+            "params_file",
+            default_value=default_config,
+        ),
+        DeclareLaunchArgument(
+            "namespace",
+            default_value="camera",
+        ),
         Node(
             package="ruier_camer_diver",
             executable="camera_node",

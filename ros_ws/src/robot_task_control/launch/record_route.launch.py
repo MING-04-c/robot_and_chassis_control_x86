@@ -48,28 +48,50 @@ def launch_setup(context):
         return [
             SetEnvironmentVariable('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST'),
             RegisterEventHandler(OnShutdown(on_shutdown=[OpaqueFunction(function=cleanup)])),
-            IncludeLaunchDescription(PythonLaunchDescriptionSource(str(follower)), launch_arguments={
-                'enabled': 'false', 'drive_direction': 'forward', 'dry_run': 'false',
-                'route_file': settings['route_file'], 'forward_speed': str(settings['forward_speed']),
-                'station_log_file': settings['station_log_file'],
-                'reverse_speed': str(settings['reverse_speed']),
-                'charging_mode': str(settings['charging_mode']).lower(),
-                'show_window': str(settings['show_window']).lower(),
-                'control_params': control_params,
-                'cmd_vel_topic': '/robot_control/line_follow/cmd_vel',
-            }.items()),
-            Node(package='robot_task_control', executable='velocity_mux',
-                 name='chassis_velocity_mux', output='screen',
-                 parameters=[{'enabled_on_startup': False, 'command_timeout_sec': .15}]),
-            Node(package='robot_task_control', executable='task_controller',
-                 name='task_controller', output='screen', parameters=[{
-                     'workflow_file': str(temporary), 'auto_start': True,
-                     'standard_route_output': settings['standard_file'],
-                     'use_velocity_mux': True, 'stop_pid_before_follow': False,
-                     'check_devices_on_startup': True, 'require_arm_ready': False,
-                     'manage_admittance': False, 'manage_line_stream': False,
-                     'require_image_receiver': False,
-                 }]),
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(str(follower)),
+                launch_arguments={
+                    'enabled': 'false',
+                    'drive_direction': 'forward',
+                    'dry_run': 'false',
+                    'route_file': settings['route_file'],
+                    'forward_speed': str(settings['forward_speed']),
+                    'station_log_file': settings['station_log_file'],
+                    'reverse_speed': str(settings['reverse_speed']),
+                    'charging_mode': str(settings['charging_mode']).lower(),
+                    'show_window': str(settings['show_window']).lower(),
+                    'control_params': control_params,
+                    'cmd_vel_topic': '/robot_control/line_follow/cmd_vel',
+                }.items(),
+            ),
+            Node(
+                package='robot_task_control',
+                executable='velocity_mux',
+                name='chassis_velocity_mux',
+                output='screen',
+                parameters=[{
+                    'enabled_on_startup': False,
+                    'command_timeout_sec': .15,
+                }],
+            ),
+            Node(
+                package='robot_task_control',
+                executable='task_controller',
+                name='task_controller',
+                output='screen',
+                parameters=[{
+                    'workflow_file': str(temporary),
+                    'auto_start': True,
+                    'standard_route_output': settings['standard_file'],
+                    'use_velocity_mux': True,
+                    'stop_pid_before_follow': False,
+                    'check_devices_on_startup': True,
+                    'require_arm_ready': False,
+                    'manage_admittance': False,
+                    'manage_line_stream': False,
+                    'require_image_receiver': False,
+                }],
+            ),
         ]
     except Exception:
         if temporary is not None:
@@ -81,10 +103,28 @@ def generate_launch_description():
     task_share = Path(get_package_share_directory('robot_task_control'))
     control_share = Path(get_package_share_directory('masc_chassis_user_control'))
     return LaunchDescription([
-        DeclareLaunchArgument('config_file', default_value=str(task_share/'config/recording/route_recording.yaml')),
-        DeclareLaunchArgument('route_name', default_value='', description='Empty uses route_recording.yaml route_name'),
-        DeclareLaunchArgument('routes_dir', default_value='', description='Route storage directory; empty uses current workspace routes'),
-        DeclareLaunchArgument('control_params', default_value=str(control_share/'config/line_follow.yaml')),
-        DeclareLaunchArgument('validate_only', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument(
+            'config_file',
+            default_value=str(task_share/'config/recording/route_recording.yaml'),
+        ),
+        DeclareLaunchArgument(
+            'route_name',
+            default_value='',
+            description='Empty uses route_recording.yaml route_name',
+        ),
+        DeclareLaunchArgument(
+            'routes_dir',
+            default_value='',
+            description='Route storage directory; empty uses current workspace routes',
+        ),
+        DeclareLaunchArgument(
+            'control_params',
+            default_value=str(control_share/'config/line_follow.yaml'),
+        ),
+        DeclareLaunchArgument(
+            'validate_only',
+            default_value='false',
+            choices=['true', 'false'],
+        ),
         OpaqueFunction(function=launch_setup),
     ])

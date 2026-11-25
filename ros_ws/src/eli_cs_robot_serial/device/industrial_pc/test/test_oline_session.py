@@ -7,6 +7,7 @@ import socket
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -31,7 +32,7 @@ from masc_chassis_msgs.msg import BmsStatus, ChassisStatus, CommStatus
 
 import capture_storage as storage
 from industrial_pc_node import IndustrialPC
-from industrial_pc_protocol import validate_command, ProtocolError
+from industrial_pc_protocol import expected_capture_files, hk_capture_manifest_sha256, validate_command, ProtocolError
 from listen_robot import RobotListener
 from robot_tcp_common import request, status
 from runtime_monitor import RuntimeMonitor
@@ -50,6 +51,14 @@ def test_oline_commands_and_saved_receipt_have_strict_fields():
     packet['files_sha256'].pop('hk.jpg')
     with pytest.raises(ProtocolError):
         validate_command(packet)
+    packet['files_sha256'] = {'hk.jpg': 'b'*64}
+    with pytest.raises(ProtocolError):
+        validate_command(packet)
+    packet['capture_manifest_sha256'] = hk_capture_manifest_sha256('photo', 'b'*64)
+    assert validate_command(packet) == 'capture_saved'
+    assert expected_capture_files({'station_role': 'terminal_photo', 'expected_capture_files': ['hk.jpg']}) == ('hk.jpg',)
+    with pytest.raises(ProtocolError):
+        expected_capture_files({'station_role': 'middle_detect', 'expected_capture_files': ['hk.jpg']})
 
 
 def test_camera_error_and_waiting_state_are_exported():
@@ -61,6 +70,26 @@ def test_camera_error_and_waiting_state_are_exported():
     monitor.receive('camera_detection', dict(state='WAIT_NEXT', last_cycle_error=''), now=1.2)
     normal, abnormal = monitor.snapshot(now=1.3)
     assert normal['state'] == 'waiting' and not abnormal['has_fault']
+
+
+@pytest.mark.parametrize('role, advertised, accepted', [
+    ('terminal_photo', ['hk.jpg'], True),
+    ('terminal_photo', ['hk.jpg', 'rgb.png', 'depth.png'], False),
+    ('middle_detect', ['hk.jpg', 'rgb.png', 'depth.png'], False),
+])
+def test_bridge_only_publishes_single_image_receipt_for_matching_terminal_capture(tmp_path, role, advertised, accepted):
+    digest = hk_capture_manifest_sha256('photo', 'b'*64)
+    status = dict(state='WAIT_SAVED', run_id='photo', station_role=role,
+                  capture_manifest_sha256=digest, expected_capture_files=advertised)
+    node = SimpleNamespace(command_dir=tmp_path, save_json=MagicMock(), oline_mode=True,
+                           pending_controls={}, capture_saved_pub=MagicMock(), finish_command=MagicMock(),
+                           robot_status=lambda: {'camera_detection': {'fresh': True, 'data': status}},
+                           ack=lambda ok, **fields: dict(ok=ok, **fields))
+    payload = dict(schema='paint_robot_capture_saved_v1', message_id='receipt', capture_set_id='photo',
+                   capture_manifest_sha256=digest, files_sha256={'hk.jpg': 'b'*64})
+    assert IndustrialPC.handle_command(node, {}, {'payload_sha256': 'c'*64}, payload)
+    assert node.finish_command.call_args.args[1]['ok'] is accepted
+    assert node.capture_saved_pub.publish.called is accepted
 
 
 @pytest.mark.parametrize('return_action', ['go_home', 'low_battery'])

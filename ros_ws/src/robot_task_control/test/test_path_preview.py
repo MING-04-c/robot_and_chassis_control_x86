@@ -41,15 +41,15 @@ def test_preview_reuses_workflow_order_with_simulation_only_targets():
     assert initial == postures["travel"]
     assert math.degrees(initial[0]) == -45.0
     assert [s["name"] for s in steps if s["action"] in ("arm_posture", "arm_move")] == [
-        "to_transition", "to_transition_2", "to_camera_via", "to_camera_intermediate", "to_photo_pose",
-        "return_camera_intermediate", "return_camera_via", "return_transition_2", "return_transition", "return_travel"]
+        "to_transition", "to_transition_2", "to_camera_via", "to_camera_waypoint_2", "to_camera_waypoint_3",
+        "to_photo_pose", "return_camera_waypoint_3", "return_camera_waypoint_2", "return_camera_via",
+        "return_transition_2", "return_transition", "return_travel"]
     by_name = {step['name']:step for step in steps}
     assert by_name['capture_and_thickness']["action"] == "camera_detection"
-    for name in ('to_camera_via', 'to_camera_intermediate'):
+    for name in ('to_camera_via', 'to_camera_waypoint_2', 'to_camera_waypoint_3'):
         assert by_name[name]['target_pose']['position'] == config['waypoint_poses'][name]['position']
         assert by_name[name]['target_pose']['orientation'] == config['waypoint_poses'][name]['orientation']
-    assert by_name['return_camera_intermediate']['target_pose'] == by_name['to_camera_intermediate']['target_pose']
-    assert by_name['return_camera_via']['target_pose'] == by_name['to_camera_via']['target_pose']
+        assert by_name['return_'+name[3:]]['target_pose'] == by_name[name]['target_pose']
     assert config["velocity_scaling"] == 0.1
     assert config["planning_pipeline"] == "ompl"
     assert config["planner_id"] == "RRTConnectkConfigDefault"
@@ -309,15 +309,15 @@ def test_probe_preview_has_precontact_nominal_contact_retract_and_photo_return()
     assert steps[1]["_pose"].position.y == pytest.approx(0.)
     detect = config["detect_controller"]
     for step in steps:
-        assert step["_velocity_scaling"] == detect["velocity_scaling"] == .01
+        assert step["_velocity_scaling"] == detect["velocity_scaling"]
         assert step["_acceleration_scaling"] == detect["acceleration_scaling"] == .01
         assert step["_planning_time_sec"] == 5.0
     constraints = preview.pose_constraints(steps[0])
     assert not constraints.joint_constraints
     assert constraints.orientation_constraints[0].absolute_x_axis_tolerance == pytest.approx(
         min(math.radians(detect["orientation_tolerance_deg"]), detect["pose_tolerance"] / (4 * .1)))
-    assert steps[1]["_cartesian_speed"] == .0025
-    assert steps[2]["_cartesian_speed"] == .003
+    assert steps[1]["_cartesian_speed"] == detect['approach_speed']
+    assert steps[2]["_cartesian_speed"] == detect['retract_speed']
     assert steps[1]["_cartesian_step"] == detect["moveit_cartesian_step"]
     assert steps[2]["_cartesian_step"] == .001
 
@@ -521,8 +521,8 @@ def test_pose_overrides_do_not_rewrite_original_workflow():
         if actual['name'] in ('to_transition_2', 'return_transition_2'):
             continue
         source = by_name[actual['name']]
-        if actual['name'] not in ('to_photo_pose', 'to_camera_via', 'to_camera_intermediate',
-                                  'return_camera_via', 'return_camera_intermediate'):
+        if actual['name'] not in ('to_photo_pose', 'to_camera_via', 'to_camera_waypoint_2', 'to_camera_waypoint_3',
+                                  'return_camera_via', 'return_camera_waypoint_2', 'return_camera_waypoint_3'):
             assert actual == source
     assert path.read_bytes() == before
 

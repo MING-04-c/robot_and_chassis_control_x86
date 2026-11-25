@@ -37,10 +37,20 @@ def station_cycle_config(config, poses):
         outgoing, incoming = deepcopy(arm_out), deepcopy(arm_in)
         outward_moves = [step for step in outgoing if step['action'] == 'arm_move']
         inward_moves = [step for step in incoming if step['action'] == 'arm_move']
-        if len(outward_moves) != 3 or len(inward_moves) != 2:
-            raise ValueError('station inspection requires two intermediate poses and a photo pose')
-        extra_out = [dict(deepcopy(outward_moves[1]), name=f'to_{name}_{key}') for key in waypoints[2:]]
-        extra_in = [dict(deepcopy(inward_moves[0]), name=f'return_{name}_{key}') for key in reversed(waypoints[2:])]
+        base_count = len(inward_moves)
+        if base_count < 2 or len(outward_moves) != base_count+1:
+            raise ValueError('station inspection requires mirrored intermediate poses and a photo pose')
+        if len(waypoints) < base_count:
+            # 允许沿用只配置了两个中间位的旧站点文件。
+            omitted = {id(step) for step in outward_moves[len(waypoints):-1]}
+            omitted.update(id(step) for step in inward_moves[:base_count-len(waypoints)])
+            outgoing = [step for step in outgoing if id(step) not in omitted]
+            incoming = [step for step in incoming if id(step) not in omitted]
+            outward_moves = outward_moves[:len(waypoints)] + [outward_moves[-1]]
+            inward_moves = inward_moves[-len(waypoints):]
+        extra = waypoints[base_count:]
+        extra_out = [dict(deepcopy(outward_moves[-2]), name=f'to_{name}_{key}') for key in extra]
+        extra_in = [dict(deepcopy(inward_moves[0]), name=f'return_{name}_{key}') for key in reversed(extra)]
         photo_index = outgoing.index(outward_moves[-1])
         retract_index = incoming.index(inward_moves[0])
         outgoing[photo_index:photo_index] = extra_out

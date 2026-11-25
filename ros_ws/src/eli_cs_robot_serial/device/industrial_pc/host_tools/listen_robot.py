@@ -19,7 +19,9 @@ import zipfile
 import capture_transfer as rgbd
 import capture_storage as storage
 from industrial_pc_hk_receiver import receive_frame
-from industrial_pc_protocol import validate_detection_result
+from industrial_pc_protocol import (
+    HK_CAPTURE_FILES, expected_capture_files, hk_capture_manifest_sha256, validate_detection_result,
+)
 from robot_tcp_common import configuration, parser, status, heartbeat, request
 from industrial_pc_heartbeat import HeartbeatWatch
 
@@ -234,7 +236,7 @@ class RobotListener:
             self.heartbeat_state = state
 
     def acknowledge_saved_capture(self, robot_status):
-        """Confirm both image channels after checking the three files on disk."""
+        """校验并确认机器人本批实际需要的落盘图像。"""
         camera = (robot_status or {}).get('camera_detection') or {}
         data = camera.get('data') or {}
         if not camera.get('fresh') or not data.get('oline_mode') or data.get('state') != 'WAIT_SAVED':
@@ -242,16 +244,19 @@ class RobotListener:
         identity = data.get('run_id')
         if identity in self.saved_capture_acks:
             return
+        expected = expected_capture_files(data)
         path = self.output/'.capture_index.json'
         if not path.is_file():
             return
         with storage.index(self.output) as index:
             record = index['sessions'].get(identity)
-            if not record or not all(name in record['files'] for name in ('hk.jpg', 'rgb.png', 'depth.png')):
+            if not record or not all(name in record['files'] for name in expected):
                 return
-            if record.get('rgbd', {}).get('capture_manifest_sha256') != data.get('capture_manifest_sha256'):
+            files = {name: record['files'][name] for name in expected}
+            digest = (hk_capture_manifest_sha256(identity, files['hk.jpg']) if expected == HK_CAPTURE_FILES
+                      else record.get('rgbd', {}).get('capture_manifest_sha256'))
+            if not digest or digest != data.get('capture_manifest_sha256'):
                 raise ValueError('当前照片的清单哈希与机器人不一致')
-            files = {name: record['files'][name] for name in ('hk.jpg', 'rgb.png', 'depth.png')}
             for name, checksum in files.items():
                 if storage.digest(storage.file_path(self.output, record, name)) != checksum:
                     raise ValueError('照片落盘校验失败：'+name)
@@ -262,7 +267,7 @@ class RobotListener:
         if response.get('ok') is not True:
             raise ValueError('照片保存确认被拒绝：'+str(response.get('reason')))
         self.saved_capture_acks.add(identity)
-        print('[oline] HK、RGB、深度图已校验保存，已确认批次：'+identity, flush=True)
+        print('[oline] ' + '、'.join(expected) + ' 已校验保存，已确认批次：' + identity, flush=True)
 
     def run(self):
         threads = [threading.Thread(target=method, daemon=True)

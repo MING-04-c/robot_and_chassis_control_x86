@@ -63,35 +63,86 @@ def launch_setup(context):
         "use_sim_time": False,
     }
     return [
-        Node(package="robot_state_publisher", executable="robot_state_publisher",
-             parameters=[{"robot_description": urdf}], output="log", sigterm_timeout="2", sigkill_timeout="2"),
-        Node(package="moveit_ros_move_group", executable="move_group", output="screen",
-             parameters=[model, str(moveit / "config/kinematics.yaml"), planning], sigterm_timeout="2", sigkill_timeout="2"),
-        Node(package="eli_cs_robot_moveit_config", executable="ground_scene.py", output="screen",
-             parameters=[{"base_frame": "base_link", "ground_height": 0.08,
-                          "fixed_mount_links": ["base_link", "base_link_inertia"]}], sigterm_timeout="2", sigkill_timeout="2"),
-        Node(package="robot_task_control", executable="path_preview.py", output="screen",
-             parameters=[{"config_file": LaunchConfiguration("config_file"),
-                          "elbow_joint_limit_deg": PREVIEW_ELBOW_LIMIT_DEG,
-                          "workflow_file": LaunchConfiguration("workflow_file"),
-                          "detection_orientation_mode": LaunchConfiguration("detection_orientation_mode", default="")}], sigterm_timeout="2", sigkill_timeout="2"),
-        Node(package="rviz2", executable="rviz2", name="path_preview_rviz", output="log",
-             arguments=["-d", str(share / "simulation/path_preview.rviz")],
-             parameters=[model, str(moveit / "config/kinematics.yaml")],
-             condition=IfCondition(LaunchConfiguration("rviz")), sigterm_timeout="2", sigkill_timeout="2",
-             on_exit=[EmitEvent(event=Shutdown(reason="Preview window closed"))]),
+        Node(
+            package="robot_state_publisher",
+            executable="robot_state_publisher",
+            parameters=[{"robot_description": urdf}],
+            output="log",
+            sigterm_timeout="2",
+            sigkill_timeout="2",
+        ),
+        Node(
+            package="moveit_ros_move_group",
+            executable="move_group",
+            output="screen",
+            parameters=[model, str(moveit / "config/kinematics.yaml"), planning],
+            sigterm_timeout="2",
+            sigkill_timeout="2",
+        ),
+        Node(
+            package="eli_cs_robot_moveit_config",
+            executable="ground_scene.py",
+            output="screen",
+            parameters=[{
+                "base_frame": "base_link",
+                "ground_height": 0.08,
+                "fixed_mount_links": ["base_link", "base_link_inertia"],
+            }],
+            sigterm_timeout="2",
+            sigkill_timeout="2",
+        ),
+        Node(
+            package="robot_task_control",
+            executable="path_preview.py",
+            output="screen",
+            parameters=[{
+                "config_file": LaunchConfiguration("config_file"),
+                "elbow_joint_limit_deg": PREVIEW_ELBOW_LIMIT_DEG,
+                "workflow_file": LaunchConfiguration("workflow_file"),
+                "detection_orientation_mode": LaunchConfiguration(
+                    "detection_orientation_mode",
+                    default="",
+                ),
+            }],
+            sigterm_timeout="2",
+            sigkill_timeout="2",
+        ),
+        Node(
+            package="rviz2",
+            executable="rviz2",
+            name="path_preview_rviz",
+            output="log",
+            arguments=["-d", str(share / "simulation/path_preview.rviz")],
+            parameters=[model, str(moveit / "config/kinematics.yaml")],
+            condition=IfCondition(LaunchConfiguration("rviz")),
+            sigterm_timeout="2",
+            sigkill_timeout="2",
+            on_exit=[EmitEvent(event=Shutdown(reason="Preview window closed"))],
+        ),
     ]
 
 
 def generate_launch_description():
     simulation = Path(get_package_share_directory("robot_task_control")) / "simulation"
     return LaunchDescription([
-        DeclareLaunchArgument("config_file", default_value=str(simulation / "path_preview.yaml")),
-        DeclareLaunchArgument("workflow_file", default_value=""),
-        DeclareLaunchArgument("detection_orientation_mode", default_value="",
-                             choices=["", "axis_only"],
-                             description="Only photo-tool Z axis is constrained at precontact"),
-        DeclareLaunchArgument("rviz", default_value="true"),
+        DeclareLaunchArgument(
+            "config_file",
+            default_value=str(simulation / "path_preview.yaml"),
+        ),
+        DeclareLaunchArgument(
+            "workflow_file",
+            default_value="",
+        ),
+        DeclareLaunchArgument(
+            "detection_orientation_mode",
+            default_value="",
+            choices=["", "axis_only"],
+            description="Only photo-tool Z axis is constrained at precontact",
+        ),
+        DeclareLaunchArgument(
+            "rviz",
+            default_value="true",
+        ),
         GroupAction(scoped=True, actions=[
             SetEnvironmentVariable("ROS_DOMAIN_ID", "190"),
             SetEnvironmentVariable("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST"),

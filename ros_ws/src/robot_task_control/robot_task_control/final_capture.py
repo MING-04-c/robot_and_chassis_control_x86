@@ -254,7 +254,8 @@ class CaptureSession(Node):
         self.wait(self.config['robot_settle_sec'])
         # 防止重复占用已经运行的相机；不终止用户自行启动的驱动。
         names = {name for name, _ in self.get_node_names_and_namespaces()}
-        if 'hik_camera_ros2_driver' in names or 'orbbec_camera_node' in names:
+        hk_only = self.config.get('hk_only', False)
+        if 'hik_camera_ros2_driver' in names or (not hk_only and 'orbbec_camera_node' in names):
             raise RuntimeError('发现已启动的拍照相机，请关闭手动 HK/深度相机后再运行本任务')
         hk_params = self.config['hk_params'] or str(
             Path(get_package_share_directory('hik_camera_ros2_driver')) / 'config/camera_params.yaml'
@@ -276,6 +277,9 @@ class CaptureSession(Node):
             del frame, encoded, message
         self.persist_hk()
         self.write_state('hk_saved_camera_closed')
+        if hk_only:
+            self.write_state('all_cameras_closed')
+            return
         depth_params = self.config['depth_params'] or str(
             Path(get_package_share_directory('geminipro_camer_calibration')) / 'config/gemini_pro_capture.yaml'
         )
@@ -348,6 +352,9 @@ class CaptureSession(Node):
                 server.shutdown()
                 thread.join(timeout=2)
         self.report['hk_tcp'] = 'written_to_socket_no_disk_ack'
+        if self.config.get('hk_only', False):
+            self.write_state('complete')
+            return
         self.write_state('sending_rgbd')
         transfer = depth_module('capture_transfer')
         archive = self.output/'rgbd.zip'
@@ -371,11 +378,13 @@ def main():
     parser.add_argument('--run-id', required=True)
     parser.add_argument('--allow-no-line-camera', action='store_true',
                         help='独立采集时允许未启动循迹相机；存在该服务时仍暂停采流')
+    parser.add_argument('--hk-only', action='store_true', help='只采集和发送海康图')
     args = parser.parse_args()
     if not args.run_id or any(ch not in '0123456789abcdef_-' for ch in args.run_id):
         parser.error('run-id 必须为安全的会话标识')
     config = load_config(args.config)
     config['allow_no_line_camera'] = args.allow_no_line_camera
+    config['hk_only'] = args.hk_only
     cv2.setNumThreads(1)  # 缩略图/编码使用单线程，给机器人控制留CPU。
     storage_root = Path(config['output_dir']).expanduser()
     output = storage_root/'.pending'/args.run_id

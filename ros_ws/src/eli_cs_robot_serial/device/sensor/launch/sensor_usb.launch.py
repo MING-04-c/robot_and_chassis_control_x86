@@ -34,8 +34,11 @@ def launch_node(context):
             on_shutdown=[OpaqueFunction(function=remove_file)]
         )))
     return [*cleanup, Node(
-        package="eli_cs_robot_serial", executable="sensor_node", name="sensor_node",
-        output="screen", parameters=parameters,
+        package="eli_cs_robot_serial",
+        executable="sensor_node",
+        name="sensor_node",
+        output="screen",
+        parameters=parameters,
     )]
 
 
@@ -45,10 +48,17 @@ def generate_launch_description():
         "device", "sensor", "config", "sensor_usb.yaml",
     )
     return LaunchDescription([
-        DeclareLaunchArgument("config_file", default_value=default_config),
-        DeclareLaunchArgument("frame_id", default_value="force_sensor"),
         DeclareLaunchArgument(
-            "target_unit", default_value="",
+            "config_file",
+            default_value=default_config,
+        ),
+        DeclareLaunchArgument(
+            "frame_id",
+            default_value="force_sensor",
+        ),
+        DeclareLaunchArgument(
+            "target_unit",
+            default_value="",
             description="运行时硬件单位：N、kgf、keep；默认按上电 kg 对齐到 N，正常退出恢复 kg。",
         ),
         OpaqueFunction(function=launch_node),

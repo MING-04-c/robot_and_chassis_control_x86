@@ -10,9 +10,13 @@ def generate_launch_description():
     default_data_directory = os.path.join(
         get_package_share_directory("eli_cs_robot_serial"), "device", "sensor", "data")
     return LaunchDescription([
-        DeclareLaunchArgument("data_directory", default_value=default_data_directory),
         DeclareLaunchArgument(
-            "data_source", default_value="auto",
+            "data_directory",
+            default_value=default_data_directory,
+        ),
+        DeclareLaunchArgument(
+            "data_source",
+            default_value="auto",
             description="auto: raw until SI ready; verified: SI only; raw: device values only",
         ),
         Node(

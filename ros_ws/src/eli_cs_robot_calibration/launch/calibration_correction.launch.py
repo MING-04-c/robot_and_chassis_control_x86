@@ -11,7 +11,8 @@ def generate_launch_description():
     declared_arguments = []
     declared_arguments.append(
         DeclareLaunchArgument(
-            "robot_ip", description="The IP address at which the robot is reachable."
+            "robot_ip",
+            description="The IP address at which the robot is reachable.",
         )
     )
     declared_arguments.append(
