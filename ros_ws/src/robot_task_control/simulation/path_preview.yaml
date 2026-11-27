@@ -25,8 +25,8 @@ waypoint_poses:
     position: [-0.435, 0.254, 0.720]
     orientation: [-90.0, 0.0, 45]
   to_camera_waypoint_2:
-    position: [0.000, 0.668, 0.680]
-    orientation: [-87.0, -4.0, -10.0]
+    position: [0.000, 0.565, 0.575]
+    orientation: [-155.0, 0.0, -5.0]
   to_camera_waypoint_3:  # 回程从拍照位先返回这里
     position: [0.110, 0.450, 0.600]
     orientation: [180.0, 0.0, -25.0]

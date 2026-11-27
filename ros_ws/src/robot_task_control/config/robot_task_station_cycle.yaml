@@ -1,4 +1,4 @@
-# 麒麟专项任务：中间站测厚 → 终点自动拍照 → 返回本轮同一个中间站等待。
+# 麒麟专项任务：第一面测厚回位等待 → 收到第二面指令后前往终点自动拍照 → 自动返回第一面拍照位。
 base_config_file: robot_task.yaml
 receiver_ip: 169.254.199.120
 hk_bind_ip: 0.0.0.0
@@ -15,8 +15,8 @@ station_poses:
       position: [-0.435, 0.254, 0.720]
       orientation: [-90.0, 0.0, 45.0]
     waypoint_2:
-      position: [0.000, 0.668, 0.680]
-      orientation: [-87.0, -4.0, -10.0]
+      position: [0.000, 0.565, 0.575]
+      orientation: [-155.0, 0.0, -5.0]
     waypoint_3:
       position: [0.110, 0.450, 0.600]
       orientation: [180.0, 0.0, -25.0]
@@ -30,8 +30,8 @@ station_poses:
       position: [-0.435, 0.254, 0.720]
       orientation: [-90.0, 0.0, 45.0]
     waypoint_2:
-      position: [0.000, 0.668, 0.680]
-      orientation: [-87.0, -4.0, -10.0]
+      position: [0.000, 0.565, 0.575]
+      orientation: [-155.0, 0.0, -5.0]
     waypoint_3:
       position: [0.110, 0.450, 0.600]
       orientation: [180.0, 0.0, -25.0]

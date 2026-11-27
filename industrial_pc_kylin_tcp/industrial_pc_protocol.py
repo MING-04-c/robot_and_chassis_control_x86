@@ -79,6 +79,16 @@ def validate_command(payload):
     if not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", identity):
         raise ProtocolError("message_id 缺失或无效")
     schema = payload.get("schema")
+    if schema == 'paint_robot_second_face_result_v1':
+        if set(payload) != {'schema', 'message_id', 'capture_set_id', 'capture_manifest_sha256'}:
+            raise ProtocolError('第二面结果确认字段无效')
+        capture_id = payload['capture_set_id']
+        if not isinstance(capture_id, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', capture_id):
+            raise ProtocolError('第二面照片批次无效')
+        digest = payload['capture_manifest_sha256']
+        if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+            raise ProtocolError('第二面照片清单哈希无效')
+        return 'return_station'
     if schema == 'paint_robot_capture_saved_v1':
         if set(payload) != {'schema', 'message_id', 'capture_set_id', 'capture_manifest_sha256', 'files_sha256'}:
             raise ProtocolError('照片保存确认字段无效')

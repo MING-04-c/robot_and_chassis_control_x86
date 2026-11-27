@@ -83,6 +83,7 @@ class WorkflowController(Node):
                                  self.on_camera_detection_status, 10)
         self.workflow_path = Path(workflow_file).resolve()
         self.workflow = self.load_workflow(self.workflow_path)
+        self.program_stop_at = None
         self.workflow_name = str(self.workflow.get("name", "unnamed_workflow"))
         self.steps = deepcopy(self.workflow["steps"])
         self.original_steps = deepcopy(self.steps)
@@ -103,6 +104,9 @@ class WorkflowController(Node):
         self.posture_status = None
         self.posture_status_time = None
         self.posture_request_id = None
+        self.posture_request_future = None
+        self.posture_stop_future = None
+        self.late_posture_stop_pending = False
         posture_names = dict.fromkeys(['travel', 'detection_ready', *(
             step['posture'] for step in self.steps+self.workflow['station_steps']
             if step['action'] == 'arm_posture')])
@@ -211,6 +215,14 @@ class WorkflowController(Node):
             String, "/line_follow/status", self.on_follow_status, 10
         )
         self.execute_client = self.create_client(Trigger, self.execute_service)
+        self.execute_cancel_client = self.create_client(
+            Trigger, self.execute_service.rsplit("/", 1)[0] + "/cancel"
+        )
+        self.arm_execution_future = None
+        self.next_execution_cancel = 0.
+        self.camera_start_future = None
+        self.camera_stop_future = None
+        self.late_camera_stop_pending = False
         self.admittance_enable_client = self.create_client(
             SetBool, "/admittance_controller/enable"
         )
@@ -279,6 +291,9 @@ class WorkflowController(Node):
         )
 
         self.stop_server = self.create_service(Trigger, "~/stop", self.on_stop_request)
+        if self.workflow.get("task_mode", "local") == "local":
+            self.create_service(Trigger, "~/program_stop", self.on_program_stop_request)
+            self.create_service(Trigger, "~/program_reset", self.on_program_reset_request)
         self.capture_server = self.create_service(Trigger, "~/capture", self.on_capture_request)
         self.safety_inhibited = False
         self.safety_checkpoint = None
@@ -332,6 +347,8 @@ class WorkflowController(Node):
             "capture_only": self.capture_only,
             "run_id": getattr(self, "run_id", ""), "active": self.active,
             "failed": self.failed, "failure_reason": self.last_failure,
+            "stop_pending": not self.active and self.motion_stop_pending(),
+            "program_stop_latched": self.program_stop_at is not None,
             "safety_inhibited": self.safety_inhibited,
             "safety_checkpoint": self.safety_checkpoint is not None,
             "phase": self.phase,
@@ -592,7 +609,7 @@ class WorkflowController(Node):
 
     def pause_for_safety(self):
         """保存步骤和已解析的绝对目标；旧异步回调通过 generation 作废。"""
-        if self.safety_checkpoint is not None or self.capture_only:
+        if self.safety_checkpoint is not None or self.capture_only or self.program_stop_at is not None:
             return
         step = self.current_step()
         holding = not self.active and self.arm_control_mode == "admittance"
@@ -683,9 +700,17 @@ class WorkflowController(Node):
         return self.steps[self.step_index]
 
     def on_start_request(self, request, response):
+        if self.program_stop_at is not None:
+            response.success = False
+            response.message = '程序急停已锁定，请先调用 /task_controller/program_reset'
+            return response
         if self.safety_inhibited or self.safety_checkpoint is not None:
             response.success = False
             response.message = "Safety pause is latched; use /protective_stop_guard/confirm_recovery"
+            return response
+        if not self.active and self.motion_stop_pending():
+            response.success = False
+            response.message = "Previous motion or camera stop is still being confirmed"
             return response
         if self.workflow.get("camera_only", False):
             return self.on_capture_request(request, response)
@@ -738,6 +763,10 @@ class WorkflowController(Node):
 
     def on_capture_request(self, request, response):
         del request
+        if self.program_stop_at is not None:
+            response.success = False
+            response.message = '程序急停已锁定，独立拍照暂不可用'
+            return response
         if self.active or (self.capture_process is not None and self.capture_process.poll() is None):
             response.success = False
             response.message = "任务或相机采集正在运行，不能并发单独采集"
@@ -768,6 +797,38 @@ class WorkflowController(Node):
         response.message = (
             "Stop requested for chassis and admittance; see controller logs"
         )
+        return response
+
+    def on_program_stop_request(self, request, response):
+        self.program_stop_at = monotonic()
+        self.on_stop_request(request, response)
+        response.message = '程序急停已锁定，已请求中止任务。确认现场停稳后调用 /task_controller/program_reset'
+        return response
+
+    def on_program_reset_request(self, request, response):
+        del request
+        if self.program_stop_at is None:
+            response.success, response.message = True, '程序急停未锁定'
+            return response
+        camera = self.camera_detection_status or {}
+        posture = self.posture_status or {}
+        if self.safety_inhibited or self.safety_checkpoint is not None:
+            response.message = '机器人安全保护仍在锁定，请先处理现场安全状态'
+        elif (self.active or self.motion_stop_pending() or camera.get('active') or camera.get('stop_pending')
+                or posture.get('active') or posture.get('state') == 'CANCEL_UNCONFIRMED'
+                or (self.capture_process is not None and self.capture_process.poll() is None)):
+            response.message = '仍在等待机械臂或拍照测厚任务停止'
+        elif self.check_line_devices and (
+            self.wheel_odom_received is None or self.wheel_odom_received <= self.program_stop_at
+            or not self.wheel_feedback_stopped(monotonic())
+        ):
+            response.message = '等待新鲜底盘轮速确认停车'
+        else:
+            self.program_stop_at = None
+            response.success = True
+            response.message = '程序已复位，确认底盘和机械臂位于正常出发位置后，手动调用 /task_controller/start'
+            return response
+        response.success = False
         return response
 
     def add_callback(self, future, callback):
@@ -1183,7 +1244,8 @@ class WorkflowController(Node):
                 return
             self.posture_request_id = None
             self.phase = 'posture_accept_pending'
-            self.add_callback(client.call_async(Trigger.Request()), self.on_posture_accepted)
+            self.posture_request_future = client.call_async(Trigger.Request())
+            self.add_callback(self.posture_request_future, self.on_posture_accepted)
         elif self.phase == 'posture_wait':
             status = self.posture_status or {}
             if self.posture_status_time is None or monotonic()-self.posture_status_time > 3.:
@@ -1418,7 +1480,9 @@ class WorkflowController(Node):
         return True
 
     def advance(self):
-        if self.safety_inhibited or not self.active or self.failed:
+        if self.safety_inhibited or not self.active or self.failed or self.program_stop_at is not None:
+            if self.failed:
+                self.cancel_arm_execution_if_pending()
             return
         if self.capture_only:
             # 独立拍照不启用底盘选择器、导纳或机器人动作，也不要求运动驱动在线。
@@ -1449,7 +1513,8 @@ class WorkflowController(Node):
                 self.fail_workflow('远程检测状态断流，停止后续运动')
                 return
             status = self.camera_detection_status or {}
-            if fresh and status.get('oline_mode') and status.get('state') in ('WAIT_DETECT', 'WAIT_NEXT'):
+            if fresh and status.get('oline_mode') and status.get('state') in (
+                    'WAIT_DETECT', 'WAIT_NEXT', 'WAIT_SECOND_REQUEST'):
                 self.step_started = monotonic()  # Human waits do not consume motion timeouts.
 
         if (action == "line_follow" and self.phase == "follow_tracking"
@@ -1547,8 +1612,8 @@ class WorkflowController(Node):
                 return
             self.camera_detection_status = None
             self.phase = 'camera_detection_starting'
-            self.add_callback(client.call_async(Trigger.Request()),
-                              self.on_camera_detection_start)
+            self.camera_start_future = client.call_async(Trigger.Request())
+            self.add_callback(self.camera_start_future, self.on_camera_detection_start)
         elif self.phase == 'camera_detection_running':
             status = self.camera_detection_status
             if not status:
@@ -1577,23 +1642,25 @@ class WorkflowController(Node):
             return
         self.phase = 'camera_detection_running'
 
-    def intermediate_stop_ready(self, step, now):
-        """Count dwell only while fresh source-stamped wheel feedback is stationary."""
-        duration = float(step.get('intermediate_stop_seconds', 0.))
+    def wheel_feedback_stopped(self, now):
         message = self.wheel_odom
         received = self.wheel_odom_received
         if message is None or received is None or not 0 <= now-received <= .5:
-            self.follow_intermediate_since = None
             return False
         stamp = message.header.stamp
         age = (self.get_clock().now().nanoseconds-(stamp.sec*10**9+stamp.nanosec))/1e9
         twist = message.twist.twist
         linear = [twist.linear.x, twist.linear.y, twist.linear.z]
         angular = [twist.angular.x, twist.angular.y, twist.angular.z]
-        if (stamp.sec == 0 and stamp.nanosec == 0 or not -.1 <= age <= .5
-                or not all(math.isfinite(v) for v in linear+angular)
-                or math.sqrt(sum(v*v for v in linear)) > .005
-                or math.sqrt(sum(v*v for v in angular)) > .02):
+        return (bool(stamp.sec or stamp.nanosec) and -.1 <= age <= .5
+                and all(math.isfinite(v) for v in linear+angular)
+                and math.sqrt(sum(v*v for v in linear)) <= .005
+                and math.sqrt(sum(v*v for v in angular)) <= .02)
+
+    def intermediate_stop_ready(self, step, now):
+        """Count dwell only while fresh source-stamped wheel feedback is stationary."""
+        duration = float(step.get('intermediate_stop_seconds', 0.))
+        if not self.wheel_feedback_stopped(now):
             self.follow_intermediate_since = None
             return False
         if self.follow_intermediate_since is None:
@@ -1836,8 +1903,8 @@ class WorkflowController(Node):
             self.get_logger().info(f"Published {len(target.poses)} robot pose(s)")
         elif self.phase == "arm_delivery" and now_ns >= self.deadline_ns:
             self.phase = "arm_pending"
-            future = self.execute_client.call_async(Trigger.Request())
-            self.add_callback(future, self.on_arm_response)
+            self.arm_execution_future = self.execute_client.call_async(Trigger.Request())
+            self.add_callback(self.arm_execution_future, self.on_arm_response)
             self.get_logger().info("MoveIt robot motion requested")
 
     def on_arm_disable_response(self, future):
@@ -2030,8 +2097,8 @@ class WorkflowController(Node):
                 self.arm_mode_ready()
         elif self.phase == "arm_delivery" and now_ns >= self.deadline_ns:
             self.phase = "arm_pending"
-            future = self.execute_client.call_async(Trigger.Request())
-            self.add_callback(future, self.on_arm_response)
+            self.arm_execution_future = self.execute_client.call_async(Trigger.Request())
+            self.add_callback(self.arm_execution_future, self.on_arm_response)
             self.get_logger().info("MoveIt robot motion requested")
         elif self.phase == "arm_tracking":
             self.check_arm_tracking(step, now_ns)
@@ -2206,21 +2273,58 @@ class WorkflowController(Node):
         self.step_index += 1
         self.phase = "ready"
 
+    def motion_stop_pending(self):
+        return self.late_camera_stop_pending or self.late_posture_stop_pending or any(
+            future is not None and not future.done() for future in
+            (self.arm_execution_future, self.camera_stop_future, self.posture_stop_future)
+        )
+
+    def cancel_arm_execution_if_pending(self):
+        if self.arm_execution_future is None or self.arm_execution_future.done():
+            return
+        now = monotonic()
+        if now >= self.next_execution_cancel and self.execute_cancel_client.service_is_ready():
+            self.next_execution_cancel = now + .5
+            self.execute_cancel_client.call_async(Trigger.Request())
+
+    def stop_camera_detection(self):
+        if self.camera_detection_stop_client.service_is_ready():
+            self.camera_stop_future = self.camera_detection_stop_client.call_async(Trigger.Request())
+
+    def stop_late_camera_detection(self, _future):
+        self.stop_camera_detection()
+        self.late_camera_stop_pending = False
+
+    def stop_arm_posture(self):
+        if self.posture_cancel_client.service_is_ready():
+            self.posture_stop_future = self.posture_cancel_client.call_async(Trigger.Request())
+
+    def stop_late_arm_posture(self, _future):
+        self.stop_arm_posture()
+        self.late_posture_stop_pending = False
+
     def fail_workflow(self, message):
         self.stop_capture_process()
         step = self.current_step()
-        if (step and step.get('action') == 'camera_detection'
-                and self.camera_detection_stop_client.service_is_ready()):
-            self.camera_detection_stop_client.call_async(Trigger.Request())
-        if (self.workflow.get('arm_postures_before_chassis', False)
-                and self.posture_cancel_client.service_is_ready()):
-            self.posture_cancel_client.call_async(Trigger.Request())
+        if step and step.get('action') == 'camera_detection':
+            self.stop_camera_detection()
+            if (not self.late_camera_stop_pending and self.camera_start_future is not None
+                    and not self.camera_start_future.done()):
+                self.late_camera_stop_pending = True
+                self.camera_start_future.add_done_callback(self.stop_late_camera_detection)
+        if self.check_posture_devices:
+            self.stop_arm_posture()
+            if (not self.late_posture_stop_pending and self.posture_request_future is not None
+                    and not self.posture_request_future.done()):
+                self.late_posture_stop_pending = True
+                self.posture_request_future.add_done_callback(self.stop_late_arm_posture)
         self.last_failure = str(message)
         self.generation += 1
         if self.capture_only:
             self.failed, self.active, self.phase = True, False, "failed"
             self.get_logger().error("独立相机采集失败："+str(message))
             return
+        self.cancel_arm_execution_if_pending()
         for client in (self.mux_enable_client, self.follow_enable_client):
             if client.service_is_ready():
                 request = SetBool.Request()

@@ -10,6 +10,7 @@
 // scaled_joint_trajectory_controller 的 FollowJointTrajectory action。
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <mutex>
@@ -140,12 +141,24 @@ public:
       [this](const std_msgs::msg::Bool::SharedPtr message) {
         safety_inhibited_.store(message->data);
         if (message->data) {
-          ++safety_epoch_;
-          move_group_->stop();
-          std::lock_guard<std::mutex> lock(target_mutex_);
-          latest_target_.poses.clear();
+          cancel_motion();
         }
       }, safety_options);
+    cancel_service_ = create_service<std_srvs::srv::Trigger>(
+      "~/cancel",
+      [this](
+        const std_srvs::srv::Trigger::Request::SharedPtr,
+        std_srvs::srv::Trigger::Response::SharedPtr response) {
+        cancel_motion();
+        response->success = true;
+        response->message = "MoveIt stop requested";
+      }, rclcpp::ServicesQoS(), safety_group_);
+    cancel_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this]() {
+      // The first stop event can arrive before MoveIt accepts an in-flight trajectory.
+      if (executing_ && active_epoch_ != motion_epoch_) {
+        move_group_->stop();
+      }
+    }, safety_group_);
 
     // 必须先创建目标订阅，再同步执行启动初始轨迹。真机回初始位可能需要数秒，
     // 如果订阅在这段运动结束后才创建，期间发布的 PoseArray 不会被 ROS 2 保存，
@@ -156,7 +169,7 @@ public:
     if (initialize_before_execution_ && initialize_on_startup_) {
       auto response = std::make_shared<std_srvs::srv::Trigger::Response>();
       RCLCPP_INFO(get_logger(), "Startup initialization is enabled");
-      if (!move_to_initial_joint_pose(response)) {
+      if (!move_to_initial_joint_pose(response, motion_epoch_)) {
         RCLCPP_ERROR(
           get_logger(), "Startup initialization failed: %s", response->message.c_str());
         RCLCPP_ERROR(
@@ -189,6 +202,21 @@ public:
   }
 
 private:
+  void cancel_motion()
+  {
+    {
+      std::lock_guard<std::mutex> lock(target_mutex_);
+      ++motion_epoch_;
+      latest_target_.poses.clear();
+    }
+    move_group_->stop();
+  }
+
+  bool motion_cancelled(unsigned epoch) const
+  {
+    return safety_inhibited_ || motion_epoch_ != epoch;
+  }
+
   template<typename T>
   T parameter_or(const std::string & name, const T & default_value)
   {
@@ -212,12 +240,12 @@ private:
            std::isfinite(q.w) && norm_squared > 1e-12;
   }
 
-  bool move_to_initial_joint_pose(std_srvs::srv::Trigger::Response::SharedPtr response)
+  bool move_to_initial_joint_pose(
+    std_srvs::srv::Trigger::Response::SharedPtr response, unsigned epoch)
   {
-    const auto safety_epoch = safety_epoch_.load();
-    if (safety_inhibited_) {
+    if (motion_cancelled(epoch)) {
       response->success = false;
-      response->message = "Safety recovery is latched";
+      response->message = "Initial motion cancelled";
       return false;
     }
     // 初始位姿在一次节点生命周期内只执行一次。也就是说，每次重新 launch
@@ -302,13 +330,13 @@ private:
       return false;
     }
 
-    if (safety_inhibited_ || safety_epoch_.load() != safety_epoch) {
+    if (motion_cancelled(epoch)) {
       response->success = false;
-      response->message = "Plan discarded after safety pause";
+      response->message = "Initial plan cancelled";
       return false;
     }
     const auto execution_result = move_group_->execute(initial_plan);
-    if (execution_result != moveit::core::MoveItErrorCode::SUCCESS) {
+    if (motion_cancelled(epoch) || execution_result != moveit::core::MoveItErrorCode::SUCCESS) {
       response->success = false;
       response->message = "Controller failed to execute the initial joint trajectory";
       return false;
@@ -321,18 +349,24 @@ private:
 
   void execute_latest(std_srvs::srv::Trigger::Response::SharedPtr response)
   {
-    const auto safety_epoch = safety_epoch_.load();
     if (safety_inhibited_) {
       response->success = false;
       response->message = "Safety recovery is latched";
       return;
     }
-    // exchange(true) 会先返回旧值，再把 executing_ 设置为 true。
-    // 如果旧值已经是 true，说明前一条轨迹仍在执行，拒绝重复执行。
-    if (executing_.exchange(true)) {
-      response->success = false;
-      response->message = "An execution is already in progress";
-      return;
+    unsigned epoch;
+    geometry_msgs::msg::PoseArray target;
+    {
+      std::lock_guard<std::mutex> lock(target_mutex_);
+      if (executing_) {
+        response->success = false;
+        response->message = "An execution is already in progress";
+        return;
+      }
+      epoch = motion_epoch_;
+      active_epoch_ = epoch;
+      executing_ = true;
+      target = latest_target_;
     }
 
     struct ExecutionGuard
@@ -341,14 +375,6 @@ private:
       // 无论后面规划成功、失败还是提前 return，都自动清除执行标志。
       ~ExecutionGuard() {flag.store(false);}
     } guard{executing_};
-
-    // 从共享变量复制一份目标数据。
-    // 复制完成后立刻释放锁，耗时的 MoveIt 规划不占用这把锁。
-    geometry_msgs::msg::PoseArray target;
-    {
-      std::lock_guard<std::mutex> lock(target_mutex_);
-      target = latest_target_;
-    }
 
     if (target.poses.empty()) {
       response->success = false;
@@ -378,7 +404,7 @@ private:
 
     // 目标数据全部合法以后才回到初始关节位姿。这样即使收到错误的 Pose，
     // 机械臂也不会发生任何不必要的运动。
-    if (!move_to_initial_joint_pose(response)) {
+    if (!move_to_initial_joint_pose(response, epoch)) {
       return;
     }
 
@@ -389,13 +415,13 @@ private:
     move_group_->setPoseReferenceFrame(input_frame);
     move_group_->setStartStateToCurrentState();
 
-    if (safety_inhibited_ || safety_epoch_.load() != safety_epoch) {
+    if (motion_cancelled(epoch)) {
       response->success = false;
-      response->message = "Execution cancelled by safety pause";
+      response->message = "Execution cancelled";
       return;
     }
     if (!use_cartesian_path_ && target.poses.size() == 1) {
-      execute_pose_plan(target.poses.front(), response);
+      execute_pose_plan(target.poses.front(), response, epoch);
       return;
     }
 
@@ -407,19 +433,13 @@ private:
     //
     // 多点时，机械臂会按 waypoints 的顺序逐段做笛卡尔插值。
     // 规划过程仍然会检查碰撞、关节限制和逆运动学是否有解。
-    if (safety_inhibited_ || safety_epoch_.load() != safety_epoch) {
-      response->success = false;
-      response->message = "Execution cancelled by safety pause";
-      return;
-    }
-    execute_cartesian_path(target.poses, response);
+    execute_cartesian_path(target.poses, response, epoch);
   }
 
   void execute_pose_plan(
     const geometry_msgs::msg::Pose & pose,
-    std_srvs::srv::Trigger::Response::SharedPtr response)
+    std_srvs::srv::Trigger::Response::SharedPtr response, unsigned epoch)
   {
-    const auto safety_epoch = safety_epoch_.load();
     move_group_->setPoseTarget(pose, end_effector_link_);
     moveit::planning_interface::MoveGroupInterface::Plan plan;
     const auto planning_result = move_group_->plan(plan);
@@ -429,14 +449,15 @@ private:
       move_group_->clearPoseTargets();
       return;
     }
-    if (safety_inhibited_ || safety_epoch_.load() != safety_epoch) {
+    if (motion_cancelled(epoch)) {
       response->success = false;
-      response->message = "Plan discarded after safety pause";
+      response->message = "Plan cancelled";
       return;
     }
     const auto execution_result = move_group_->execute(plan);
     move_group_->clearPoseTargets();
-    response->success = execution_result == moveit::core::MoveItErrorCode::SUCCESS;
+    response->success = !motion_cancelled(epoch) &&
+      execution_result == moveit::core::MoveItErrorCode::SUCCESS;
     response->message = response->success ?
       "MoveIt approach trajectory executed" :
       "Controller failed to execute the approach trajectory";
@@ -444,9 +465,8 @@ private:
 
   void execute_cartesian_path(
     const std::vector<geometry_msgs::msg::Pose> & waypoints,
-    std_srvs::srv::Trigger::Response::SharedPtr response)
+    std_srvs::srv::Trigger::Response::SharedPtr response, unsigned epoch)
   {
-    const auto safety_epoch = safety_epoch_.load();
     // RobotTrajectory 是 MoveIt 的轨迹消息，内部包含关节名称和每个轨迹点。
     moveit_msgs::msg::RobotTrajectory trajectory_message;
 
@@ -510,13 +530,14 @@ private:
 #endif
 
     // 时间参数完整后，执行整条笛卡尔轨迹。
-    if (safety_inhibited_ || safety_epoch_.load() != safety_epoch) {
+    if (motion_cancelled(epoch)) {
       response->success = false;
-      response->message = "Plan discarded after safety pause";
+      response->message = "Plan cancelled";
       return;
     }
     const auto execution_result = move_group_->execute(trajectory_message);
-    response->success = execution_result == moveit::core::MoveItErrorCode::SUCCESS;
+    response->success = !motion_cancelled(epoch) &&
+      execution_result == moveit::core::MoveItErrorCode::SUCCESS;
     response->message = response->success ?
       "Cartesian trajectory executed; fraction=" + std::to_string(fraction) :
       "Controller failed to execute Cartesian trajectory";
@@ -546,9 +567,12 @@ private:
   // ROS 2 通信对象：订阅者和服务端。
   rclcpp::Subscription<geometry_msgs::msg::PoseArray>::SharedPtr target_subscription_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr execute_service_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr cancel_service_;
+  rclcpp::TimerBase::SharedPtr cancel_timer_;
   geometry_msgs::msg::PoseArray latest_target_;
   std::atomic<bool> safety_inhibited_{false};
-  std::atomic<unsigned> safety_epoch_{0};
+  std::atomic<unsigned> motion_epoch_{0};
+  std::atomic<unsigned> active_epoch_{0};
   rclcpp::CallbackGroup::SharedPtr safety_group_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr safety_subscription_;
   std::mutex target_mutex_;  // 保护 latest_target_ 的并发访问。

@@ -102,7 +102,12 @@ def load_task_config(path):
         ('tcp', {'enabled', 'enable_status_monitor', 'key_file', 'charging_status_layout'}),
         ('thickness_detector', {'transport', 'device', 'baudrate', 'data_directory'}),
     ):
-        if not isinstance(document[name], dict) or set(document[name]) != keys:
+        if not isinstance(document[name], dict):
+            raise ValueError(f'Invalid {name} settings')
+        if name == 'thickness_detector':
+            document[name].setdefault('measurement_unit', 'um')
+            keys.add('measurement_unit')
+        if set(document[name]) != keys:
             raise ValueError(f'Invalid {name} settings')
     for name in ('enabled', 'enable_status_monitor'):
         if type(document['tcp'][name]) is not bool:
@@ -112,6 +117,8 @@ def load_task_config(path):
         raise ValueError('Thickness detector requires a serial device')
     if type(detector['baudrate']) is not int or detector['baudrate'] <= 0:
         raise ValueError('Thickness detector baudrate must be a positive integer')
+    if detector['measurement_unit'] not in ('um', 'mm'):
+        raise ValueError('Thickness detector measurement_unit must be um or mm')
     for name in ('arm_joint_postures', 'camera_detection_task', 'detect_controller'):
         params = node_parameters(document, name)
         for key, value in params.items():

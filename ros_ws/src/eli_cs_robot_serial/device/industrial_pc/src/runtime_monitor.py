@@ -133,7 +133,9 @@ class RuntimeMonitor:
         running = ('exception' if faults else 'unknown' if not task_fresh else 'stopped' if stopped_by_user else 'completed' if complete else
                    'initializing' if active_task and task.get('devices_ready') is False else
                    'waiting' if phase in ('waiting_delay', 'station_wait_start', 'waiting_stationary') or
-                   camera_fresh and camera.get('state') in ('WAIT_DETECT', 'WAIT_NEXT', 'WAIT_SAVED', 'WAIT_RESULT') else
+                   camera_fresh and camera.get('state') in ('WAIT_DETECT', 'WAIT_NEXT', 'WAIT_SAVED', 'WAIT_RESULT',
+                                                           'WAIT_SECOND_REQUEST', 'WAIT_TERMINAL_RETURN',
+                                                           'WAIT_TERMINAL_RESULT') else
                    'running' if active_task else 'idle')
         recent_logs = [entry['data'] for entry in self.logs if now-entry['received'] < 15.]
         if recent_logs and running not in ('exception', 'unknown'):

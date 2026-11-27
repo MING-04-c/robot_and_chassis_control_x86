@@ -2,11 +2,31 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration, EqualsSubstitution
 from launch_ros.actions import Node
 from launch.conditions import IfCondition
 from launch_ros.parameter_descriptions import ParameterValue
+
+
+def launch_detector(context):
+    parameters = {
+        "auto_request": ParameterValue(LaunchConfiguration("auto_request"), value_type=bool),
+        "task_once": ParameterValue(LaunchConfiguration("task_once"), value_type=bool),
+        "request_period": ParameterValue(LaunchConfiguration("request_period"), value_type=float),
+        "require_transport_connection": True,
+        "data_directory": LaunchConfiguration("data_directory"),
+    }
+    unit = LaunchConfiguration("measurement_unit").perform(context)
+    if unit:
+        parameters["measurement_unit"] = unit
+    return [Node(
+        package="eli_cs_robot_serial",
+        executable="detactor_node",
+        name="detactor_node",
+        output="screen",
+        parameters=[LaunchConfiguration("config_file"), parameters],
+    )]
 
 
 def generate_launch_description():
@@ -62,23 +82,12 @@ def generate_launch_description():
             default_value=default_data_directory,
             description="Override the detector data output directory.",
         ),
-        Node(
-            package="eli_cs_robot_serial",
-            executable="detactor_node",
-            name="detactor_node",
-            output="screen",
-            parameters=[
-                config_file,
-                {
-                    "auto_request": ParameterValue(LaunchConfiguration("auto_request"), value_type=bool),
-                    "task_once": ParameterValue(LaunchConfiguration("task_once"), value_type=bool),
-                    "request_period": ParameterValue(LaunchConfiguration("request_period"), value_type=float),
-                    "require_transport_connection": ParameterValue(
-                        True, value_type=bool),
-                    "data_directory": LaunchConfiguration("data_directory"),
-                },
-            ],
+        DeclareLaunchArgument(
+            "measurement_unit",
+            default_value="",
+            choices=["", "unknown", "um", "mm"],
         ),
+        OpaqueFunction(function=launch_detector),
         Node(
             package="eli_cs_robot_serial",
             executable="serial_node",

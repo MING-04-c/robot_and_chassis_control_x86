@@ -64,7 +64,7 @@ def generate_launch_description():
                 "reference_frame": "base_link",
                 "velocity_scaling": 0.20,
                 "acceleration_scaling": 0.10,
-                "planning_time": 15.0,
+                "planning_time": 20.0,
                 # 笛卡尔插值用于直线运动；单点长距离接近可选择普通规划。
                 "cartesian_eef_step": 0.01,
                 "cartesian_jump_threshold": 0.0,

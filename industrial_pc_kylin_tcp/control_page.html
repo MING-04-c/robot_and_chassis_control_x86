@@ -41,7 +41,7 @@
         <button data-action="detect">检测</button>
         <button data-action="go_home" class="secondary">返回充电</button>
         <button data-action="stop" class="danger">中止任务</button>
-        <button data-action="return_station" class="secondary" style="grid-column:1/-1">返回中途拍照站</button>
+        <button data-action="return_station" class="secondary" style="grid-column:1/-1">返回第一面拍照位</button>
       </div>
       <p class="hint">按钮回执表示机器人是否受理。实际进度以任务阶段和各设备状态为准。</p>
     </section>
@@ -115,7 +115,7 @@ const TOKEN='__CONTROL_TOKEN__';
 const $=id=>document.getElementById(id);
 let state=null,busy=false,lastPhase='',wasConnected=null,coordinateIndex=0,startPendingUntil=0;
 const names={
-  IDLE:'空闲',WAIT_DETECT:'等待采图',WAIT_SAVED:'等待确认图片保存',WAIT_RESULT:'等待检测结果',WAIT_NEXT:'等待下一步',DONE:'已完成',FINISHED:'已完成',FAULT:'故障',ERROR:'异常',LISTENING:'监听中',
+  IDLE:'空闲',WAIT_DETECT:'等待采图',WAIT_SAVED:'等待确认图片保存',WAIT_RESULT:'等待测厚坐标',WAIT_SECOND_REQUEST:'等待第二面指令',WAIT_TERMINAL_RETURN:'等待自动返程',WAIT_TERMINAL_RESULT:'等待第二面结果',WAIT_NEXT:'等待下一步',DONE:'已完成',FINISHED:'已完成',FAULT:'故障',ERROR:'异常',LISTENING:'监听中',
   connected:'已连接',connecting:'连接中',reconnecting:'重连中',receiving:'接收中',listening:'监听中',saved:'已保存',verifying:'校验中',waiting_sender:'等待拍照',waiting_result:'等待检测结果',error:'异常',
   running:'运行中',waiting:'等待操作',initializing:'初始化中',completed:'已完成',attention:'需要关注',exception:'异常',stopped:'已停止',unknown:'未知',
   disabled:'未启用',enabled:'已启用',tracking:'循迹中',reacquiring:'重新寻找轨迹',idle:'空闲',forward:'前进',reverse:'倒车',
@@ -180,28 +180,29 @@ function render(s){
   renderChannels(channels);renderFaults(r,t);renderResults(r.detection_results);
   document.querySelector('[data-action="return_station"]').hidden=d.station_return_enabled!==true;
   const stationHints={
-    middle_detect:'中间站：点“检测”采图，保存确认后发送本批 XYZ；测厚完成会自动前往终点。',
-    terminal_photo:'终点站：自动拍海康照，保存确认后倒回本轮中间站。',
-    middle_wait:'已回中间站：机械臂保持行车位，可返回充电或中止。',
+    middle_detect:'中间站：测厚回拍照位后，点“第二面检测”前往终点。',
+    terminal_photo:'终点站：到位自动拍海康图，图像确认保存后自动返回第一面拍照位。',
+    middle_wait:'已回到第一面拍照位。点“返回充电”后先收臂，再回桩。',
     mid_photo:'中途拍照站：点“检测”拍照，保存确认后自动前往终点。',
     auto_terminal:'终点检测站：自动拍照，等待本轮 XYZ。',
   };
-  txt('stationHint',d.station_return_enabled?(stationHints[d.station_role]||''):'');
+  txt('stationHint',d.station_return_enabled?(d.motion_wait_reason||stationHints[d.station_role]||''):'');
   if(wasConnected!==null&&connected!==wasConnected)say(connected?'机器人通信已恢复':'机器人通信中断，页面正在自动重连',connected?'':'err');wasConnected=connected;
   if(phase&&phase!==lastPhase){say('机器人阶段：'+human(phase));lastPhase=phase}
   const taskActive=normal.active===true||t.active===true;
   document.querySelectorAll('[data-action]').forEach(b=>{
-    const a=b.dataset.action, waiting=['WAIT_DETECT','WAIT_NEXT'].includes(d.state);
+    const a=b.dataset.action, waiting=['WAIT_DETECT','WAIT_NEXT','WAIT_SECOND_REQUEST'].includes(d.state);
     if(a==='return_station') b.classList.toggle('hidden',d.return_station_available!==true);
+    if(a==='detect') b.textContent=d.state==='WAIT_SECOND_REQUEST'?'第二面检测':'第一面检测';
     b.disabled=busy||!connected||(a==='start'&&(taskActive||!taskFresh||Date.now()<startPendingUntil))
-      ||(a==='detect'&&(!waiting||d.station_role==='middle_wait'))
-      ||(a==='go_home'&&!waiting)||(a==='return_station'&&d.return_station_available!==true);
+      ||(a==='detect'&&(!waiting||['middle_wait','terminal_photo'].includes(d.station_role)||!!d.motion_wait_reason))
+      ||(a==='go_home'&&!(d.go_home_available??waiting))||(a==='return_station'&&d.return_station_available!==true);
   });
   const canSend=!busy&&connected&&d.state==='WAIT_RESULT'&&!['mid_photo','terminal_photo','middle_wait'].includes(d.station_role);
   $('sendPoints').disabled=$('sendCoordinates').disabled=!canSend;
 }
 async function api(path,data){const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Control-Token':TOKEN},body:JSON.stringify(data)});const body=await res.json();if(!res.ok)throw Error(body.error||'请求失败');return body}
-async function act(action){if(busy)return;if(action==='stop'&&!confirm('确认中止当前任务？'))return;if(action==='return_station'&&!confirm('确认收臂后倒车到最近的中途拍照站？'))return;if(action==='go_home'&&!confirm('确认请求返回充电？请确认机械臂已安全回位。'))return;if(action==='start')startPendingUntil=Date.now()+5000;busy=true;render(state||{});say('发送：'+({start:'启动任务',detect:'检测',return_station:'返回中途拍照站',go_home:'返回充电',stop:'中止任务'}[action]),'me');try{const out=await api('/api/action',{action});if(action==='start'&&!out.response.ok)startPendingUntil=0;say((out.response.ok?'已受理':'机器人拒绝')+' · '+(out.response.reason||out.response.disposition||'等待状态更新')+' · ID '+out.message_id,out.response.ok?'':'err')}catch(e){say('发送失败：'+e.message,'err')}finally{busy=false;if(state)render(state)}}
+async function act(action){if(busy)return;if(action==='stop'&&!confirm('确认中止当前任务？'))return;if(action==='return_station'&&!confirm('确认本批第二面检测已完成，收臂后返回第一面拍照位？'))return;if(action==='go_home'&&!confirm('确认请求返回充电？请确认机械臂已安全回位。'))return;if(action==='start')startPendingUntil=Date.now()+5000;busy=true;render(state||{});say('发送：'+({start:'启动任务',detect:'检测',return_station:'返回第一面拍照位',go_home:'返回充电',stop:'中止任务'}[action]),'me');try{const out=await api('/api/action',{action});if(action==='start'&&!out.response.ok)startPendingUntil=0;say((out.response.ok?'已受理':'机器人拒绝')+' · '+(out.response.reason||out.response.disposition||'等待状态更新')+' · ID '+out.message_id,out.response.ok?'':'err')}catch(e){say('发送失败：'+e.message,'err')}finally{busy=false;if(state)render(state)}}
 document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>act(b.dataset.action));
 $('addCoordinate').onclick=addCoordinateRow;
 $('sendCoordinates').onclick=async()=>{if(busy)return;let points;try{points=selectedCoordinates()}catch(e){return say(e.message,'err')}const preview=points.map(p=>`${p.point_id}: [${p.xyz_mm.join(', ')}] mm`).join('\n');if(!confirm('确认发送以下相机光学坐标？机器人受理后将按任务流程使用这些检测点。\n\n'+preview))return;busy=true;render(state||{});say('发送XYZ检测坐标：'+points.length+'个点','me');try{const out=await api('/api/coordinates',{points});say((out.response.ok?'已受理':'机器人拒绝')+' · '+(out.response.reason||out.response.disposition||'等待检测状态')+' · ID '+out.message_id,out.response.ok?'':'err')}catch(e){say('坐标发送失败：'+e.message,'err')}finally{busy=false;if(state)render(state)}};

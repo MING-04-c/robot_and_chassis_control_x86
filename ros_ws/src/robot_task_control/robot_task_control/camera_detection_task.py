@@ -112,6 +112,8 @@ class CameraDetectionTask(Node):
         self.operation = None
         self.cancel_future = None
         self.started_detection = False
+        self.operator_stop_at = None
+        self.late_detection_cancel_pending = False
         self.run_id = uuid4().hex
         self.root_run_id = self.run_id
         self.snapshot = None
@@ -156,12 +158,40 @@ class CameraDetectionTask(Node):
         if self.phase not in ('IDLE', 'DONE', 'FAULT'):
             response.success, response.message = False, '检测任务正在运行'
             return response
-        if self.phase in ('DONE', 'FAULT'):
-            response.success, response.message = False, '本节点每次启动只执行一轮，请重启联合任务'
-            return response
+        if self.phase != 'IDLE':
+            if self.auto_start or (self.phase == 'FAULT' and self.operator_stop_at is None):
+                response.success, response.message = False, '请检查检测状态，处理故障后重新启动检测节点'
+                return response
+            if self.operator_stop_pending():
+                response.success, response.message = False, '上次检测停止尚未确认'
+                return response
+            self.reset_for_new_task()
+            self.operator_stop_at = None
         self.transition('WAIT_READY', '联合工作流已触发；等待真机、真实力数据及检测控制器')
         response.success, response.message = True, '检测任务已启动'
         return response
+
+    def reset_for_new_task(self):
+        self.stop_capture()
+        self.run_id = uuid4().hex
+        self.root_run_id = self.run_id
+        self.retry_count = 0
+        self.home_recorded = False
+        self.posture_prepared = False
+        self.started_detection = False
+        self.operation = None
+        self.cancel_future = None
+        self.results.clear()
+        self.point_ids.clear()
+        self.completed_point_ids.clear()
+        self.expected_point_ids.clear()
+        self.return_events.clear()
+        self.completion_wait_started = None
+        self.targets.clear()
+        self.snapshot = None
+        self.holds = 0
+        self.ready_since = None
+        self.tf_wait_since = None
 
     def on_point_result(self, message):
         """只有确认回原位的本批结果才回传；读数在接触保持时冻结。"""
@@ -215,9 +245,36 @@ class CameraDetectionTask(Node):
 
     def stop_request(self, request, response):
         del request
-        self.fail('收到停止请求')
+        if self.phase not in ('IDLE', 'DONE', 'FAULT'):
+            self.operator_stop_at = monotonic()
+            self.cancel_future = None
+            pending_motion = (self.operation if self.started_detection and self.operation is not None
+                              and not self.operation.done() else None)
+            self.fail('收到停止请求')
+            if pending_motion is not None:
+                self.late_detection_cancel_pending = True
+                pending_motion.add_done_callback(self.cancel_late_detection)
         response.success, response.message = True, '已取消本轮检测；停止确认以检测器状态为准'
         return response
+
+    def cancel_late_detection(self, _future):
+        # A detector start already in flight may complete after the first cancel.
+        self.operator_stop_at = monotonic()
+        self.cancel_future = (self.cancel_client.call_async(Trigger.Request())
+                              if self.cancel_client.service_is_ready() else None)
+        self.late_detection_cancel_pending = False
+
+    def operator_stop_pending(self):
+        if self.operator_stop_at is None or not self.started_detection:
+            return False
+        if self.late_detection_cancel_pending or self.cancel_future is None or not self.cancel_future.done():
+            return True
+        try:
+            accepted = self.cancel_future.result().success
+        except Exception:
+            return True
+        return (not accepted or self.detect_at <= self.operator_stop_at
+                or monotonic()-self.detect_at >= 1. or self.detect.get('stop_confirmed') is not True)
 
     def on_result(self, message):
         """只缓存本轮采集/等结果阶段收到的观测，不执行主机携带的运动命令。"""
@@ -273,11 +330,34 @@ class CameraDetectionTask(Node):
                 and self.robot_running and self.external_sub.get_publisher_count() > 0)
 
     def ready(self):
-        return (self.connected() and monotonic()-self.detect_at < 1.
-                and self.detect.get('motion_ready') is True
-                and self.detect.get('state') in ('IDLE', 'DONE', 'RETRY_REQUIRED', 'READY_DETECTION', 'READY_TRAVEL')
-                and all(client.service_is_ready() for client in (
-                    self.record_client, self.clear_client, self.start_client, self.cancel_client)))
+        return not self.readiness_issue()
+
+    def readiness_issue(self):
+        if not self.connected():
+            return '机械臂外控未连接或真机硬件确认已过期'
+        if monotonic()-self.detect_at >= 1.:
+            return '测厚控制器状态未更新'
+        if self.detect.get('motion_ready') is not True:
+            return self.detect.get('readiness_message') or '测厚控制器未确认运动就绪'
+        if not self.detector_state_ready():
+            return '测厚控制器当前阶段：' + str(self.detect.get('state', '未知'))
+        for client, name in (
+            (self.record_client, '记录拍照位'),
+            (self.clear_client, '清空测厚点'),
+            (self.start_client, '启动测厚'),
+            (self.cancel_client, '中止测厚'),
+        ):
+            if not client.service_is_ready():
+                return name + '接口未就绪'
+        return ''
+
+    def detector_state_ready(self):
+        return (self.detect.get('state') in ('IDLE', 'DONE', 'RETRY_REQUIRED', 'READY_DETECTION', 'READY_TRAVEL')
+                or self.detector_cancelled())
+
+    def detector_cancelled(self):
+        return (self.detect.get('state') == 'FAULT' and self.detect.get('cancelled_by_user') is True
+                and self.detect.get('stop_confirmed') is True)
 
     def transition(self, phase, detail):
         self.phase, self.detail, self.since = phase, detail, monotonic()
@@ -592,6 +672,7 @@ class CameraDetectionTask(Node):
             'workflow': 'camera_detection', 'state': self.phase, 'phase': self.phase,
             'target_source': self.target_source,
             'active': self.phase not in ('IDLE', 'FAULT', 'DONE'),
+            'stop_pending': self.operator_stop_pending(),
             'message': self.detail, 'run_id': self.run_id,
             'detect_state': self.detect.get('state'),
             'completed_points': self.detect.get('completed_points', 0),

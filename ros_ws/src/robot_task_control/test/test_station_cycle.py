@@ -1,5 +1,7 @@
 """Check station-specific poses and the online handoffs without hardware."""
 import json
+from concurrent.futures import Future
+from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -39,12 +41,17 @@ def test_station_sequence_and_ordinary_online_recipe(tmp_path):
         assert steps[camera-3]['name'] == 'to_camera_waypoint_2'
         assert steps[camera+2]['name'] == 'return_camera_waypoint_2'
         assert steps[camera-3]['target_pose'] == steps[camera+2]['target_pose']
-        assert steps[camera+2]['target_pose']['position'] == [0., .668, .680]
+        assert steps[camera+2]['target_pose']['position'] == [0., .565, .575]
+        assert steps[camera+2]['target_pose']['orientation'] == [-155., 0., -5.]
     assert [s.get('route_segment') for s in steps if s['action'] == 'line_follow'] == [
         None, 'forward', 'return_saved', 'home']
     assert [s.get('stop_at_intermediate', False) for s in steps if s['action'] == 'line_follow'] == [
         True, False, True, False]
-    assert steps[[i for i, s in enumerate(steps) if s.get('station_role') == 'middle_wait'][0]-1]['action'] == 'wait_chassis_stopped'
+    first, returned = (next(i for i, s in enumerate(steps) if s.get('station_role') == role)
+                       for role in ('middle_detect', 'middle_wait'))
+    assert steps[returned-1]['target_pose'] == steps[first-1]['target_pose']
+    assert steps[returned+1]['target_pose'] == steps[first+1]['target_pose']
+    assert steps[returned+5]['posture'] == 'middle_transition_1'
     assert load_postures(path)['travel_direct'] == load_postures(path)['travel']
 
 
@@ -57,8 +64,8 @@ def test_pose_changes_only_affect_the_selected_station():
     steps = config['workflow']['steps']
     assert config['station_joint_postures']['terminal_transition_2'][2] == 179.
     assert config['station_joint_postures']['middle_transition_2'][2] == 180.
-    assert [s['target_pose']['position'][0] for s in steps if s.get('name') == 'to_camera_via'] == [-.435, -.4]
-    assert [s['target_pose']['position'][0] for s in steps if s.get('name') == 'return_camera_via'] == [-.435, -.4]
+    assert [s['target_pose']['position'][0] for s in steps if s.get('name') == 'to_camera_via'] == [-.435, -.4, -.435]
+    assert [s['target_pose']['position'][0] for s in steps if s.get('name') == 'return_camera_via'] == [-.435, -.4, -.435]
 
 
 def test_additional_waypoints_run_in_number_order_and_retract_in_reverse(tmp_path):
@@ -94,9 +101,16 @@ def test_additional_waypoints_run_in_number_order_and_retract_in_reverse(tmp_pat
     assert steps[camera+3]['posture'] == 'terminal_transition_2'
 
 
-def test_terminal_photo_waits_for_matching_save_ack_and_never_requests_xyz(tmp_path):
+def test_terminal_photo_returns_automatically_after_matching_save_ack(tmp_path):
     node = task('WAIT_SAVED')
     node.station_role, node.run_id, node.storage = 'terminal_photo', 'photo-id', tmp_path
+    node.check_stationary = Mock(return_value=True)
+    node.check_hardware = Mock()
+    node.return_if_safe = lambda: False
+    node.connected = lambda: True
+    node.detect_at = node.since = monotonic()
+    node.detect, node.timeouts = {'state': 'DONE'}, {'result': 100.}
+    node.release_terminal_return = lambda: CameraDetectionOline.release_terminal_return(node)
     files = {'hk.jpg': 'b'*64}
     digest = hk_capture_manifest_sha256(node.run_id, files['hk.jpg'])
     node.snapshot, node.fail = {'capture_manifest_sha256': digest, 'expected_capture_files': HK_CAPTURE_FILES}, Mock()
@@ -106,6 +120,12 @@ def test_terminal_photo_waits_for_matching_save_ack_and_never_requests_xyz(tmp_p
     assert node.phase == 'WAIT_SAVED'
     packet['capture_set_id'] = node.run_id
     CameraDetectionOline.on_capture_saved(node, String(data=json.dumps(packet)))
+    assert node.phase == 'WAIT_TERMINAL_RETURN'
+    node.check_stationary.return_value = False
+    CameraDetectionOline.advance(node)
+    assert node.phase == 'WAIT_TERMINAL_RETURN'
+    node.check_stationary.return_value = True
+    CameraDetectionOline.advance(node)
     assert node.phase == 'DONE' and node.return_reason == 'terminal_photo_saved'
     node.fail.assert_not_called()
 
@@ -118,13 +138,28 @@ def test_online_station_selects_capture_before_starting_any_camera(role, hk_only
         node.begin_capture()
     begin.assert_called_once_with(hk_only=hk_only)
 
-def test_middle_measurement_releases_after_detector_confirms_completion():
+def test_terminal_role_automatically_requests_capture():
+    node = task('WAIT_READY')
+    node.station_return_enabled = True
+    node.root_run_id, node.completed_cycles = 'middle', 1
+    node.publish_oline_status = Mock()
+    node.start_request = Mock(return_value=Trigger.Response(success=True))
+    assert CameraDetectionOline.start_role(node, 'terminal_photo', None, Trigger.Response()).success
+    assert node.station_role == 'terminal_photo' and node.detection_requested is True
+    assert not CameraDetectionOline.detect_request(node, None, Trigger.Response()).success
+
+def test_middle_measurement_keeps_photo_pose_until_second_face_request():
     node = CameraDetectionOline.__new__(CameraDetectionOline)
     node.station_role, node.home_requested, node.completed_cycles = 'middle_detect', False, 0
     node.get_logger, node.save_report = Mock(), Mock()
+    node.ready = Mock(return_value=True)
+    node.update_battery = Mock()
+    node.low_battery_return_pending = False
     with patch.object(CameraDetectionOline, 'publish_oline_status'):
         node.transition('DONE', 'batch finished and photo home confirmed')
-    assert node.phase == 'DONE' and node.return_reason == 'detection_complete'
+        assert node.phase == 'WAIT_SECOND_REQUEST' and not node.home_requested
+        assert node.detect_request(None, Trigger.Response()).success
+    assert node.phase == 'DONE' and node.return_reason == 'second_face_requested'
     assert node.completed_cycles == 1
 
 
@@ -134,8 +169,75 @@ def test_returned_middle_waits_and_only_allows_home():
     CameraDetectionOline.begin_capture(node)
     assert node.phase == 'WAIT_NEXT'
     assert not CameraDetectionOline.detect_request(node, None, Trigger.Response()).success
+    node.ready.return_value = False
+    node.readiness_issue = lambda: '等待 MoveIt 规划和执行接口'
+    refused = CameraDetectionOline.go_home_request(node, None, Trigger.Response())
+    assert not refused.success and 'MoveIt' in refused.message and node.phase == 'WAIT_NEXT'
+    node.ready.return_value = True
     assert CameraDetectionOline.go_home_request(node, None, Trigger.Response()).success
     assert node.phase == 'DONE' and node.return_reason == 'go_home'
+
+
+def test_explicit_online_stop_can_start_a_new_station_after_detector_confirms():
+    node = CameraDetectionOline.__new__(CameraDetectionOline)
+    node.phase = 'RUNNING'
+    node.auto_start = False
+    node.station_return_enabled = True
+    node.operator_stop_at = None
+    node.late_detection_cancel_pending = False
+    node.started_detection, node.operation = True, None
+    node.cancel_client = Mock()
+    cancellation = Future()
+    node.cancel_client.call_async.return_value = cancellation
+    node.stop_capture, node.get_logger, node.save_report = Mock(), Mock(), Mock()
+    node.publish_oline_status = Mock()
+    node.run_id, node.root_run_id, node.completed_cycles = 'new-run', 'old-root', 2
+    node.reset_cycle = Mock()
+
+    assert node.stop_request(None, Trigger.Response()).success
+    assert node.phase == 'FAULT'
+    assert node.operator_stop_pending()
+    assert not node.start_role('middle_detect', None, Trigger.Response()).success
+    cancellation.set_result(SimpleNamespace(success=True))
+    node.detect_at = monotonic()
+    node.detect = {'state': 'FAULT', 'cancelled_by_user': True, 'stop_confirmed': True}
+    assert node.detector_state_ready()
+    assert node.start_role('middle_detect', None, Trigger.Response()).success
+    assert node.phase == 'WAIT_READY' and node.station_role == 'middle_detect'
+    assert node.root_run_id == 'new-run'
+    assert node.completed_cycles == 0 and node.operator_stop_at is None
+    node.reset_cycle.assert_called_once_with(False)
+
+    node.phase = 'FAULT'
+    node.detect = {'state': 'FAULT', 'stop_confirmed': True}
+    assert not node.detector_state_ready()
+    assert not node.start_role('middle_detect', None, Trigger.Response()).success
+
+
+def test_local_camera_rearms_with_new_batch_and_original_points_after_stop():
+    node = CameraDetectionTask.__new__(CameraDetectionTask)
+    node.auto_start = False
+    node.phase = 'WAIT_READY'
+    node.started_detection, node.operation = False, None
+    node.stop_capture, node.get_logger, node.save_report = Mock(), Mock(), Mock()
+    node.run_id = node.root_run_id = 'old-batch'
+    node.results, node.point_ids, node.targets = [{'old': True}], ['old-point'], ['old-goal']
+    node.completed_point_ids, node.expected_point_ids, node.return_events = {'old'}, {'old'}, {('old', 1)}
+    node.points_mm = [[0, 0, 100]]
+    points = node.points_mm
+
+    assert node.stop_request(None, Trigger.Response()).success
+    assert node.phase == 'FAULT'
+    assert node.start_request(None, Trigger.Response()).success
+    assert node.phase == 'WAIT_READY'
+    assert node.run_id == node.root_run_id and node.run_id != 'old-batch'
+    assert not (node.results or node.point_ids or node.targets or node.expected_point_ids or node.return_events)
+    assert node.points_mm is points
+
+    node.phase = 'DONE'
+    previous = node.run_id
+    assert node.start_request(None, Trigger.Response()).success
+    assert node.run_id != previous
 
 
 @pytest.mark.parametrize('role,segment', [('middle_detect', 'home'), ('terminal_photo', None)])

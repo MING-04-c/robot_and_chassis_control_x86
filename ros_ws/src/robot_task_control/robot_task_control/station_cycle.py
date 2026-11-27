@@ -81,14 +81,16 @@ def station_cycle_config(config, poses):
     home = dict(steps[reverse], name='middle_to_charging_dock', route_segment='home')
     middle_out, middle_in = station_steps['middle']
     terminal_out, terminal_in = station_steps['terminal']
-    stopped = deepcopy(arm_out[0])
-    if stopped['action'] != 'wait_chassis_stopped':
+    if arm_out[0]['action'] != 'wait_chassis_stopped':
         raise ValueError('station inspection requires a chassis stop before opening the arm')
     flow['steps'] = [
         *steps[:forward], initial, *middle_out, camera_step('middle_detect'), *middle_in,
         terminal, *terminal_out, camera_step('terminal_photo'), *terminal_in, back,
-        stopped, camera_step('middle_wait'), home, *steps[reverse+1:],
+        *deepcopy(middle_out), camera_step('middle_wait'), *deepcopy(middle_in),
+        home, *steps[reverse+1:],
     ]
+    flow['name'] = 'robot_task_station_cycle'
+    config['camera_detection_task']['ros__parameters']['station_return_enabled'] = True
     config['station_joint_postures'] = joints
 
 

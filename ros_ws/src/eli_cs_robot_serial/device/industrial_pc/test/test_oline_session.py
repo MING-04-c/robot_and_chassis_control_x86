@@ -59,6 +59,11 @@ def test_oline_commands_and_saved_receipt_have_strict_fields():
     assert expected_capture_files({'station_role': 'terminal_photo', 'expected_capture_files': ['hk.jpg']}) == ('hk.jpg',)
     with pytest.raises(ProtocolError):
         expected_capture_files({'station_role': 'middle_detect', 'expected_capture_files': ['hk.jpg']})
+    terminal_result = dict(schema='paint_robot_second_face_result_v1', message_id='result',
+                           capture_set_id='terminal-photo', capture_manifest_sha256='a'*64)
+    assert validate_command(terminal_result) == 'return_station'
+    with pytest.raises(ProtocolError):
+        validate_command(dict(terminal_result, capture_manifest_sha256='broken'))
 
 
 def test_camera_error_and_waiting_state_are_exported():
@@ -70,6 +75,27 @@ def test_camera_error_and_waiting_state_are_exported():
     monitor.receive('camera_detection', dict(state='WAIT_NEXT', last_cycle_error=''), now=1.2)
     normal, abnormal = monitor.snapshot(now=1.3)
     assert normal['state'] == 'waiting' and not abnormal['has_fault']
+
+
+def test_second_face_result_releases_only_its_saved_terminal_batch(tmp_path):
+    bridge = MagicMock()
+    bridge.command_dir, bridge.pending_controls = tmp_path, {}
+    bridge.oline_mode = True
+    bridge.ack = IndustrialPC.ack
+    camera = {'fresh': True, 'data': {
+        'station_role': 'terminal_photo', 'state': 'WAIT_TERMINAL_RESULT',
+        'capture_saved_by_host': True, 'run_id': 'second', 'capture_manifest_sha256': 'a'*64,
+    }}
+    bridge.robot_status.return_value = {'camera_detection': camera}
+    packet = {'payload_sha256': 'test'}
+    payload = dict(schema='paint_robot_second_face_result_v1', message_id='old-result',
+                   capture_set_id='old', capture_manifest_sha256='a'*64)
+    assert IndustrialPC.handle_command(bridge, {}, packet, payload)
+    bridge.return_station.call_async.assert_not_called()
+    assert bridge.finish_command.call_args.args[1]['ok'] is False
+    payload.update(message_id='current-result', capture_set_id='second')
+    assert IndustrialPC.handle_command(bridge, {}, packet, payload)
+    bridge.return_station.call_async.assert_called_once()
 
 
 @pytest.mark.parametrize('role, advertised, accepted', [

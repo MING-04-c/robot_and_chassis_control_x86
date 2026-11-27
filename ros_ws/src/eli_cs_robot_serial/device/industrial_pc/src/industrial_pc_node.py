@@ -371,6 +371,18 @@ class IndustrialPC(Node):
         if action == 'capture' and self.oline_mode:
             self.finish_command(identity, self.ack(False, message_id=identity, reason='oline由detect管理拍照，禁止独立capture并发占用相机'))
             return True
+        if action == 'return_station':
+            camera = self.robot_status()['camera_detection']
+            data = camera['data'] or {}
+            automatic = payload['schema'] == 'paint_robot_second_face_result_v1'
+            if (not camera['fresh'] or data.get('station_role') != 'terminal_photo'
+                    or data.get('state') != 'WAIT_TERMINAL_RESULT'
+                    or data.get('capture_saved_by_host') is not True
+                    or (automatic and (data.get('run_id') != payload['capture_set_id']
+                                       or data.get('capture_manifest_sha256') != payload['capture_manifest_sha256']))):
+                self.finish_command(identity, self.ack(False, message_id=identity,
+                                    reason='第二面结果与当前终点照片批次不匹配'))
+                return True
         if action == "resume":
             line = self.robot_status()["line_follow"]
             data = line["data"] or {}

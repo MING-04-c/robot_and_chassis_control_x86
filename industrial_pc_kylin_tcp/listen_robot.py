@@ -43,8 +43,9 @@ class RobotListener:
         self.output.mkdir(parents=True, exist_ok=True)
         self.stop = threading.Event()
         self.lock = threading.Lock()
-        self.channels = {name: {'state': 'starting', 'count': 0} for name in ('hk', 'rgbd', 'control', 'detection')}
+        self.channels = {name: {'state': 'starting', 'count': 0} for name in ('hk', 'rgbd', 'control', 'detection', 'capture_ack')}
         self.channels['detection']['state'] = 'waiting_result'
+        self.channels['capture_ack']['state'] = 'waiting'
         self.robot_status = None
         self.saved_capture_acks = set()
         self.heartbeat_enabled = config.get('heartbeat_enabled', True)
@@ -267,6 +268,7 @@ class RobotListener:
         if response.get('ok') is not True:
             raise ValueError('照片保存确认被拒绝：'+str(response.get('reason')))
         self.saved_capture_acks.add(identity)
+        self.update('capture_ack', 'confirmed', capture_set_id=identity, error=None)
         print('[oline] ' + '、'.join(expected) + ' 已校验保存，已确认批次：' + identity, flush=True)
 
     def run(self):
@@ -281,27 +283,34 @@ class RobotListener:
                     response = self.poll_control()
                     if response.get('ok') is not True:
                         raise ValueError(str(response.get('reason', '状态查询被拒绝')))
+                except (OSError, EOFError, ValueError) as error:
                     with self.lock:
-                        self.robot_status = response.get('robot_status')
-                        self.channels['control']['count'] += 1
-                    self.save_detection_results(response.get('robot_status'))
-                    self.acknowledge_saved_capture(response.get('robot_status'))
+                        self.robot_status = None
+                        self.channels['control'].update(state='reconnecting', error=str(error))
+                else:
                     current = response.get('robot_status') or {}
-                    for name in ('normal', 'abnormal'):
-                        packet = current.get(name+'_status')
-                        if isinstance(packet, dict):
-                            folder = self.output/'status'
-                            folder.mkdir(exist_ok=True)
-                            atomic_json(folder/(name+'.json'), packet)
+                    with self.lock:
+                        self.robot_status = current
+                        self.channels['control']['count'] += 1
+                        self.channels['control'].update(state='connected', error=None)
+                    try:
+                        self.acknowledge_saved_capture(current)
+                    except (OSError, EOFError, ValueError) as error:
+                        camera = ((current.get('camera_detection') or {}).get('data') or {})
+                        self.update('capture_ack', 'error', capture_set_id=camera.get('run_id'), error=str(error))
+                    try:
+                        self.save_detection_results(current)
+                        for name in ('normal', 'abnormal'):
+                            packet = current.get(name+'_status')
+                            if isinstance(packet, dict):
+                                folder = self.output/'status'
+                                folder.mkdir(exist_ok=True)
+                                atomic_json(folder/(name+'.json'), packet)
+                    except (OSError, ValueError) as error:
+                        print('[保存状态失败] '+str(error), flush=True)
                     for fault in (current.get('abnormal_status') or {}).get('active_faults', []):
                         print('[异常状态] %s 来源=%s 原始码=%s %s' % (
                             fault['error_code'], fault['source'], fault.get('native_error_code'), fault['message']), flush=True)
-                    self.update('control', 'connected', error=None)
-                except (OSError, EOFError, ValueError) as error:
-                    # TCP已失联，旧状态不能继续显示成当前电量/充电状态。
-                    with self.lock:
-                        self.robot_status = None
-                    self.update('control', 'reconnecting', error=str(error))
                 self.report_heartbeat()
                 snapshot = self.snapshot()
                 atomic_json(self.output/'.listener_status.json', snapshot)

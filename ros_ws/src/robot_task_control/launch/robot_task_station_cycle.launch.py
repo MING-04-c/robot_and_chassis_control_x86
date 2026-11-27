@@ -1,4 +1,4 @@
-"""独立入口：中间站测厚，终点拍照，再倒回本轮中间站等待。"""
+"""独立入口：中间站测厚，终点检测，再倒回本轮第一面拍照位等待。"""
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource

@@ -45,8 +45,8 @@ workflow:
     name: to_camera_waypoint_2
     target_pose:
       position_mode: absolute
-      position: [0.000, 0.668, 0.680]
-      orientation: [-87.0, -4.0, -10.0]
+      position: [0.000, 0.565, 0.575]
+      orientation: [-155.0, 0.0, -5.0]
   # 中间点三：先从拍照位返回这里，再经中间点二收臂。
   - &camera_waypoint_3
     name: to_camera_waypoint_3

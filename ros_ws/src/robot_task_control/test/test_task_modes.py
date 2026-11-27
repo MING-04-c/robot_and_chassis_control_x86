@@ -33,6 +33,7 @@ def follow_harness(state, stamp=100.):
     refresh_station_feedback(node, 100.)
     node.follow_status_time = stamp
     node.intermediate_stop_ready = lambda step, now: WorkflowController.intermediate_stop_ready(node, step, now)
+    node.wheel_feedback_stopped = lambda now: WorkflowController.wheel_feedback_stopped(node, now)
     return node
 
 
@@ -183,7 +184,7 @@ def test_modes_keep_shared_protection_and_select_only_requested_steps(tmp_path, 
             assert [step['name'] for step in (waypoint_3, waypoint_2, waypoint_1)] == [
                 'return_camera_waypoint_3', 'return_camera_waypoint_2', 'return_camera_via']
             assert waypoint_2['target_pose'] == dict(
-                position_mode='absolute', position=[0., .668, .680], orientation=[-87., -4., -10.])
+                position_mode='absolute', position=[0., .565, .575], orientation=[-155., 0., -5.])
             for station_steps, capture_action in ((flow['steps'], 'final_capture'),
                                                   (flow['station_steps'], 'camera_detection')):
                 station_capture = next(i for i, step in enumerate(station_steps) if step['action'] == capture_action)
@@ -295,6 +296,14 @@ def test_launch_uses_effective_recipe_and_photo_never_starts_chassis(tmp_path, m
         camera = next(c.kwargs for c in node.call_args_list
                       if c.kwargs.get('name') == 'camera_detection_task')
         assert camera['executable'] == ('camera_detection_oline' if mode == 'online' else 'camera_detection_task')
+        two_faces = mode == 'online' and profile == 'full'
+        assert camera['parameters'][0].get('station_return_enabled', False) is two_faces
+        if two_faces:
+            roles = [step.get('station_role') for step in config['workflow']['steps']
+                     if step['action'] == 'camera_detection']
+            assert roles == ['middle_detect', 'terminal_photo', 'middle_wait']
+        detector = next(a for a in arguments if a.get('transport') == 'serial')
+        assert detector['measurement_unit'] == 'um'
     finally:
         effective.unlink(missing_ok=True)
 

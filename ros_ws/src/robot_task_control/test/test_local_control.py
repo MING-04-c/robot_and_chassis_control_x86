@@ -32,6 +32,35 @@ from robot_task_control.velocity_mux import VelocityMux
 
 
 class LocalControlTest(unittest.TestCase):
+    def test_program_stop_and_reset_services_require_a_separate_start(self):
+        self.controller.original_steps = [{"action": "delay", "seconds": 2.0}]
+
+        def call(action):
+            client = self.node.create_client(Trigger, "/task_controller/" + action)
+            try:
+                self.wait_for(client.service_is_ready, 2)
+                future = client.call_async(Trigger.Request())
+                self.wait_for(future.done, 2)
+                return future.result()
+            finally:
+                self.node.destroy_client(client)
+
+        self.assertTrue(call("start").success)
+        initial_run = self.controller.run_id
+        self.assertTrue(call("program_stop").success)
+        self.assertFalse(self.controller.active)
+        self.assertFalse(call("start").success)
+        self.assertFalse(call("capture").success)
+
+        self.controller.camera_detection_status = {"stop_pending": True}
+        self.assertFalse(call("program_reset").success)
+        self.controller.camera_detection_status = {"active": False, "stop_pending": False}
+        self.assertTrue(call("program_reset").success)
+        self.assertFalse(self.controller.active)
+        self.assertEqual(self.controller.run_id, initial_run)
+        self.assertTrue(call("start").success)
+        self.assertNotEqual(self.controller.run_id, initial_run)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.workflow = Path(self.temp.name) / "workflow.yaml"

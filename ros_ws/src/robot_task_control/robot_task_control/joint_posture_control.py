@@ -12,6 +12,7 @@ from rclpy.signals import SignalHandlerOptions
 from rclpy.node import Node
 from rclpy.executors import ExternalShutdownException
 from rclpy.qos import QoSProfile, DurabilityPolicy
+from action_msgs.msg import GoalStatus
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger, SetBool
@@ -23,6 +24,8 @@ from moveit_msgs.msg import RobotState, DisplayTrajectory, MoveItErrorCodes
 from moveit_msgs.srv import GetMotionPlan, GetStateValidity
 from ament_index_python.packages import get_package_share_directory
 from eli_cs_robot_moveit_config.joint_postures import JOINTS, load_postures, joint_constraints
+
+OPERATOR_CANCEL = '联合任务取消关节运动'
 
 
 class JointPostureControl(Node):
@@ -121,9 +124,32 @@ class JointPostureControl(Node):
 
     def stop_request(self, request, response):
         del request
-        self.abort('联合任务取消关节运动')
+        if self.busy:
+            self.abort(OPERATOR_CANCEL)
         response.success, response.message = True, '已请求取消本节点的运动'
         return response
+
+    def finish_operator_cancel(self):
+        if self.sending is not None:
+            rclpy.spin_until_future_complete(self, self.sending, timeout_sec=3.)
+            if not self.sending.done() or self.sending.result() is None:
+                return False
+            handle = self.sending.result()
+            if handle.accepted:
+                self.goal_handle = handle
+        if self.goal_handle is not None:
+            self.goal_handle.cancel_goal_async()
+            result = self.goal_handle.get_result_async()
+            rclpy.spin_until_future_complete(self, result, timeout_sec=3.)
+            if not result.done() or result.result() is None or result.result().status not in (
+                GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_CANCELED, GoalStatus.STATUS_ABORTED
+            ):
+                return False
+        if self.abort_reason != OPERATOR_CANCEL:
+            return False
+        self.goal_handle = self.sending = self.abort_reason = None
+        self.motion_started = False
+        return True
 
     def prepare_control_mode(self):
         if not self.manage_admittance:
@@ -227,7 +253,7 @@ class JointPostureControl(Node):
         req = GetMotionPlan.Request()
         motion = req.motion_plan_request
         motion.group_name, motion.pipeline_id = 'cs_manipulator', 'ompl'
-        motion.allowed_planning_time = 15.
+        motion.allowed_planning_time = 20.
         motion.num_planning_attempts = 5
         motion.start_state = self.state(start)
         motion.goal_constraints = [joint_constraints(target)]
@@ -353,12 +379,15 @@ class JointPostureControl(Node):
             duration = trajectory.joint_trajectory.points[-1].time_from_start
             result = self.future(self.goal_handle.get_result_async(), max(300., duration.sec+30.) if not self.simulation else duration.sec+30.)
             self.goal_handle = None
+            self.sending = None
             if result.result.error_code.val != MoveItErrorCodes.SUCCESS:
                 self.report['native_error_code'] = int(result.result.error_code.val)
                 raise RuntimeError('轨迹执行失败：'+str(result.result.error_code.val))
             deadline = monotonic()+3.
             while monotonic() < deadline:
                 rclpy.spin_once(self, timeout_sec=.05)
+                if self.abort_reason:
+                    raise RuntimeError(self.abort_reason)
                 if max(abs(a-b) for a, b in zip(self.current(), target)) <= .01:
                     break
             error = max(abs(a-b) for a, b in zip(self.current(), target))
@@ -368,6 +397,8 @@ class JointPostureControl(Node):
             deadline = monotonic()+2.
             while rclpy.ok() and monotonic() < deadline:
                 rclpy.spin_once(self, timeout_sec=.05)
+                if self.abort_reason:
+                    raise RuntimeError(self.abort_reason)
         self.motion_started = False
         self.write('DONE')
 
@@ -425,11 +456,18 @@ def service_main():
                 continue
             posture, node.requested_posture = node.requested_posture, None
             try:
+                if node.abort_reason:
+                    raise RuntimeError(node.abort_reason)
                 node.move_posture(posture)
+                if node.abort_reason:
+                    raise RuntimeError(node.abort_reason)
             except Exception as error:
                 node.abort(str(error))
                 node.report['error'] = str(error)
-                node.write('FAILED')
+                if node.abort_reason == OPERATOR_CANCEL:
+                    node.write('CANCELLED' if node.finish_operator_cancel() else 'CANCEL_UNCONFIRMED')
+                else:
+                    node.write('FAILED')
             finally:
                 node.busy = False
                 node.publish_status()

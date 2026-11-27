@@ -18,6 +18,7 @@ from robot_task_control.task_config import launch_arguments, load_station_config
 
 
 def launch_setup(context):
+    from robot_task_control.station_cycle import station_cycle_config
     from robot_task_control.task_modes import mode_config
     path, config = load_task_config(LaunchConfiguration('config_file').perform(context))
     legacy = LaunchConfiguration('oline_mode', default='false').perform(context) == 'true'
@@ -38,6 +39,11 @@ def launch_setup(context):
         if (mode != 'local' or profile != 'full' or auto
                 or config['workflow'].get('local_station_inspection', False)):
             config = mode_config(config, mode, profile, None if not auto else auto == 'true')
+            camera = node_parameters(config, 'camera_detection_task')
+            if mode == 'online' and profile == 'full' and not camera.get('station_return_enabled', False):
+                share = Path(FindPackageShare('robot_task_control').perform(context))
+                with (share / 'config' / 'robot_task_station_cycle.yaml').open(encoding='utf-8') as stream:
+                    station_cycle_config(config, yaml.safe_load(stream)['station_poses'])
             with tempfile.NamedTemporaryFile(mode='w', suffix='_robot_task_mode.yaml', delete=False) as stream:
                 recipe = Path(stream.name)
                 yaml.safe_dump(config, stream, sort_keys=False)

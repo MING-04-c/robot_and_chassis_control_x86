@@ -103,7 +103,9 @@ def test_go_home_is_separate_from_stop_and_never_interrupts_contact():
         assert node.phase == 'DONE'
     node = task()
     node.ready.return_value = False
-    assert not CameraDetectionOline.go_home_request(node, Trigger.Request(), Trigger.Response()).success
+    node.readiness_issue = Mock(return_value='等待新鲜关节和力反馈')
+    reply = CameraDetectionOline.go_home_request(node, Trigger.Request(), Trigger.Response())
+    assert not reply.success and reply.message == '等待新鲜关节和力反馈'
 
 
 def test_saved_capture_requires_both_identity_and_all_file_hashes(tmp_path):

@@ -29,7 +29,5 @@ def load_oline_config(path):
                                                               capture_local=True)
     config['capture'].update(local_only=False, receiver_ip=values['receiver_ip'], hk_bind_ip=values['hk_bind_ip'])
     if values.get('station_return_enabled'):
-        config['camera_detection_task']['ros__parameters']['station_return_enabled'] = True
-        config['workflow']['name'] = 'robot_task_station_cycle'
         station_cycle_config(config, values.get('station_poses'))
     return config

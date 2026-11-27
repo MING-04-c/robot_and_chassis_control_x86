@@ -63,6 +63,7 @@ MOVEIT_APPROACH_PHASES = frozenset((
 MEASUREMENT_PHASES = ADMITTANCE_APPROACH_PHASES | MOVEIT_APPROACH_PHASES | {
     'ARM_DESCEND', 'STOP_CONTACT', 'HOLD',
 }
+OPERATOR_CANCEL_MESSAGE = "用户取消；保持当前位置，不自动返回"
 
 
 def limit_tool_speed(trajectory, positions, speed):
@@ -492,6 +493,9 @@ class DetectController(Node):
         message.data = json.dumps(
             {
                 "state": self.phase,
+                "cancelled_by_user": self.phase == "FAULT" and self.detail == OPERATOR_CANCEL_MESSAGE,
+                "stop_confirmed": (not self.active and self.stop_confirmed
+                                   and self.stop_future is None and not self.outstanding_actions),
                 "batch_id": self.batch_id,
                 "retry_context": self.retry_context,
                 "returned_home": self.phase in ("DONE", "RETRY_REQUIRED"),
@@ -1189,7 +1193,7 @@ class DetectController(Node):
     def cancel(self, request, response):
         del request
         if self.active:
-            self.fail("用户取消；保持当前位置，不自动返回")
+            self.fail(OPERATOR_CANCEL_MESSAGE)
         response.success, response.message = True, self.detail
         return response
 
@@ -1305,7 +1309,7 @@ class DetectController(Node):
         req = goal.request
         req.group_name = self.cfg["planning_group"]
         req.pipeline_id = "ompl"
-        req.allowed_planning_time = 5.0
+        req.allowed_planning_time = 20.0
         req.num_planning_attempts = 5
         req.max_velocity_scaling_factor = self.cfg["velocity_scaling"]
         req.max_acceleration_scaling_factor = self.cfg["acceleration_scaling"]
@@ -1878,6 +1882,9 @@ class DetectController(Node):
 
     def tick(self):
         try:
+            if (self.touch_control_mode == "moveit_force_guard" and self.phase == "FAULT"
+                    and self.detail == OPERATOR_CANCEL_MESSAGE and not self.outstanding_actions):
+                self.stop_confirmed = True
             if self.phase in MEASUREMENT_PHASES and monotonic()-self.measurement_last_query >= 0.5:
                 self.measure_pub.publish(Empty())
                 self.measurement_last_query = monotonic()
