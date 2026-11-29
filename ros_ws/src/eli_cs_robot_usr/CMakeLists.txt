@@ -9,6 +9,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(eli_common_interface REQUIRED)
 find_package(controller_manager_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
@@ -27,6 +28,7 @@ target_compile_features(moveit_pose_executor PUBLIC cxx_std_17)
 ament_target_dependencies(
   moveit_pose_executor
   rclcpp
+  eli_common_interface
   geometry_msgs
   std_srvs
   moveit_core

@@ -12,6 +12,7 @@
   <exec_depend>rcl_interfaces</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>eli_common_interface</exec_depend>
   <exec_depend>moveit_msgs</exec_depend>
   <exec_depend>control_msgs</exec_depend>
   <exec_depend>nav_msgs</exec_depend>

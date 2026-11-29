@@ -15,8 +15,10 @@ from uuid import uuid4
 import rclpy
 import yaml
 from controller_manager_msgs.srv import ListControllers
+from eli_common_interface.srv import MoveToJointPositions
 from geometry_msgs.msg import Pose, PoseArray, WrenchStamped
 from nav_msgs.msg import Odometry
+from sensor_msgs.msg import JointState
 from masc_chassis_msgs.msg import TaskStatus
 from masc_chassis_msgs.srv import TaskControl
 from rclpy.executors import ExternalShutdownException
@@ -28,6 +30,7 @@ from rclpy.time import Time
 from std_msgs.msg import Bool, String, Empty
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
+from eli_cs_robot_moveit_config.joint_postures import JOINTS, load_postures
 
 
 CONTROL_COMMANDS = {
@@ -76,7 +79,7 @@ class WorkflowController(Node):
             for role in STATION_ROLES}
         self.station_route_clients = {
             role: self.create_client(Trigger, '/line_follow_controller/prepare_station_'+role)
-            for role in ('return_saved', 'forward', 'home')}
+            for role in ('return_saved', 'forward', 'home', 'recover_home')}
         self.camera_detection_stop_client = self.create_client(
             Trigger, '/camera_detection_task/stop')
         self.create_subscription(String, '/camera_detection_task/status',
@@ -87,6 +90,23 @@ class WorkflowController(Node):
         self.workflow_name = str(self.workflow.get("name", "unnamed_workflow"))
         self.steps = deepcopy(self.workflow["steps"])
         self.original_steps = deepcopy(self.steps)
+        home = next((step for step in self.original_steps if step.get('route_segment') == 'home'), None)
+        self.recovery_home_step = dict(
+            home, route_segment='recover_home', reverse_skip_intermediate_markers=True,
+        ) if home else None
+        self.recovery_travel = load_postures(self.workflow_path)['travel'] if home else None
+        self.recovery_state = 'idle'
+        self.station_route_reached = False
+        self.recovery_retract_count = 0
+        self.recovery_arm_anchor = None
+        self.recovery_joint_state = self.recovery_joint_received = None
+        self.recovery_safety_seen = False
+        self.arm_waypoint_joints = {}
+        uses_joint_waypoints = any(step.get('record_joint_waypoint') for step in self.steps)
+        if home or uses_joint_waypoints:
+            self.create_subscription(JointState, '/joint_states', self.on_recovery_joints, qos_profile_sensor_data)
+        if home:
+            self.create_service(Trigger, '~/recover_home', self.on_recover_home_request)
         if self.standard_output and not any(step['action'] == 'save_line_route' for step in self.steps):
             raise ValueError('teach模式需要包含save_line_route的流程，不能关闭round_trip后直接结束录制')
         self.manage_line_stream = bool(self.declare_parameter('manage_line_stream', False).value)
@@ -215,6 +235,9 @@ class WorkflowController(Node):
             String, "/line_follow/status", self.on_follow_status, 10
         )
         self.execute_client = self.create_client(Trigger, self.execute_service)
+        self.arm_joint_client = self.create_client(
+            MoveToJointPositions, self.execute_service.rsplit("/", 1)[0] + "/move_to_joints"
+        ) if uses_joint_waypoints else None
         self.execute_cancel_client = self.create_client(
             Trigger, self.execute_service.rsplit("/", 1)[0] + "/cancel"
         )
@@ -299,8 +322,9 @@ class WorkflowController(Node):
         self.safety_checkpoint = None
         self.recovery_arm_target = None
         self.recovery_hold_step = None
-        self.create_subscription(Bool, "/robot_control/safety_inhibit", self.on_safety_inhibit,
-                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.safety_subscription = self.create_subscription(
+            Bool, "/robot_control/safety_inhibit", self.on_safety_inhibit,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_service(Trigger, "~/safety_pause", self.on_safety_pause)
         self.create_service(Trigger, "~/safety_resume", self.on_safety_resume)
         self.generation = 0
@@ -351,6 +375,7 @@ class WorkflowController(Node):
             "program_stop_latched": self.program_stop_at is not None,
             "safety_inhibited": self.safety_inhibited,
             "safety_checkpoint": self.safety_checkpoint is not None,
+            "return_recovery": self.recovery_return_status(),
             "phase": self.phase,
             "step_index": int(self.phase == "capture_complete") if self.capture_only else self.step_index,
             "step_count": 1 if self.capture_only else len(self.steps),
@@ -409,6 +434,7 @@ class WorkflowController(Node):
                   'step_timeout_sec': float(workflow.get('travel_posture_timeout_sec', 600.))}, step]
                 if step.get('action') in ('line_follow', 'chassis_execute') else [step])]
         workflow['steps'] = steps
+        recorded_waypoints = set()
         for index, step in enumerate(steps+station_steps):
             if not isinstance(step, dict):
                 raise ValueError(f"workflow step {index} must be a mapping")
@@ -487,6 +513,15 @@ class WorkflowController(Node):
                         raise ValueError(f"workflow step {index} invalid {name}")
             if action == "arm_move":
                 WorkflowController.validate_arm_move(step, index)
+                if return_key := step.get('return_joint_waypoint'):
+                    if return_key not in recorded_waypoints:
+                        raise ValueError(f'workflow step {index} returns to an unrecorded joint waypoint')
+                if 'return_from_joint_waypoint' in step:
+                    source = step['return_from_joint_waypoint']
+                    if not return_key or not isinstance(source, str) or source not in recorded_waypoints:
+                        raise ValueError(f'workflow step {index} starts from an unrecorded joint waypoint')
+                if record_key := step.get('record_joint_waypoint'):
+                    recorded_waypoints.add(record_key)
         return workflow
 
     def load_task_table(self, workflow):
@@ -547,6 +582,12 @@ class WorkflowController(Node):
             raise ValueError(
                 f"workflow step {index} control_mode must be moveit or admittance"
             )
+        waypoint_keys = [key for key in ('record_joint_waypoint', 'return_joint_waypoint') if key in step]
+        if (len(waypoint_keys) > 1 or waypoint_keys and (
+                step['control_mode'] != 'moveit'
+                or not isinstance(step[waypoint_keys[0]], str)
+                or not step[waypoint_keys[0]].strip())):
+            raise ValueError(f'workflow step {index} needs a single named MoveIt joint waypoint')
         target = step.get("target_pose")
         if not isinstance(target, dict):
             raise ValueError(f"workflow step {index} requires target_pose")
@@ -603,6 +644,7 @@ class WorkflowController(Node):
             )
 
     def on_safety_inhibit(self, message):
+        self.recovery_safety_seen = True
         self.safety_inhibited = message.data
         if message.data:
             self.pause_for_safety()
@@ -736,6 +778,9 @@ class WorkflowController(Node):
             self.step_index = 0
             self.failed = False
         self.steps = deepcopy(self.original_steps)
+        self.arm_waypoint_joints.clear()
+        self.recovery_state = 'idle'
+        self.station_route_reached = False
         self.station_context = None
         self.station_resume_requested = False
         self.station_rearmed = True
@@ -782,6 +827,135 @@ class WorkflowController(Node):
         response.success = True
         response.message = "camera capture accepted; run_id="+self.run_id
         self.get_logger().info(response.message)
+        return response
+
+    def on_recovery_joints(self, message):
+        self.recovery_joint_state = message
+        self.recovery_joint_received = monotonic()
+
+    def stationary_arm_positions(self, received_after=None):
+        message = self.recovery_joint_state
+        received = self.recovery_joint_received
+        if message is None or received is None or not 0 <= monotonic()-received <= .5:
+            return None
+        if received_after is not None and received <= received_after:
+            return None
+        stamp = message.header.stamp
+        stamp_ns = stamp.sec*10**9 + stamp.nanosec
+        age = (self.get_clock().now().nanoseconds-stamp_ns)/1e9
+        if not stamp_ns or not -.1 <= age <= .5:
+            return None
+        positions = dict(zip(message.name, message.position))
+        velocities = dict(zip(message.name, message.velocity))
+        if any(name not in positions or name not in velocities or not math.isfinite(positions[name])
+               or not abs(velocities[name]) <= .02 for name in JOINTS):
+            return None
+        return [positions[name] for name in JOINTS]
+
+    def recovery_arm_stowed(self):
+        return self.arm_matches(self.stationary_arm_positions(), self.recovery_travel)
+
+    @staticmethod
+    def arm_matches(positions, target):
+        return positions is not None and target is not None and len(positions) == len(target) == len(JOINTS) and all(
+            abs(actual-value) <= .01 for actual, value in zip(positions, target))
+
+    def recovery_safety_clear(self):
+        return (self.recovery_safety_seen and self.safety_subscription.get_publisher_count() > 0
+                and not self.safety_inhibited and self.safety_checkpoint is None
+                and self.program_stop_at is None)
+
+    def recovery_return_plan(self):
+        """Resolve a stopped, known arm position to the remaining steps of this station."""
+        if not self.station_route_reached:
+            return None, None, '本轮尚未确认到站路线，请确认出发横线和录制起点'
+        camera = self.camera_detection_status or {}
+        posture = self.posture_status or {}
+        if not self.recovery_safety_clear():
+            return None, None, '请先确认机械臂及程序安全锁已解除'
+        if (self.motion_stop_pending() or camera.get('active') or camera.get('stop_pending')
+                or posture.get('active') or posture.get('state') == 'CANCEL_UNCONFIRMED'):
+            return None, None, '等待原任务的机械臂和检测动作停止'
+        if not self.wheel_feedback_stopped(monotonic()):
+            return None, None, '等待底盘轮速反馈确认停稳'
+        positions = self.stationary_arm_positions()
+        if positions is None:
+            return None, None, '等待机械臂六轴停稳及关节反馈'
+        if self.arm_matches(positions, self.recovery_travel):
+            return [], None, '任务已停止，等待操作员确认返回充电'
+
+        step = self.current_step() or {}
+        index = self.step_index
+        if step.get('action') == 'camera_detection' and step.get('station_role'):
+            if self.camera_detection_status_time is None or monotonic()-self.camera_detection_status_time > 3.:
+                return None, None, '等待检测节点确认停止'
+            index += 1
+        remaining = []
+        for step in self.steps[index:]:
+            if step.get('return_joint_waypoint') or step['action'] == 'arm_posture':
+                remaining.append(step)
+                if step.get('posture') == 'travel_direct':
+                    break
+            else:
+                break
+        if (remaining and remaining[0].get('return_from_joint_waypoint')
+                and remaining[-1].get('posture') == 'travel_direct'):
+            first = remaining[0]
+            reached = self.arm_waypoint_joints.get(first['return_joint_waypoint'])
+            departure = self.arm_waypoint_joints.get(first['return_from_joint_waypoint'])
+            if self.arm_matches(positions, reached):
+                remaining, anchor = remaining[1:], reached
+            elif self.arm_matches(positions, departure):
+                anchor = departure
+            else:
+                remaining, anchor = [], None
+            if remaining and all(
+                'return_joint_waypoint' not in item
+                or item['return_joint_waypoint'] in self.arm_waypoint_joints for item in remaining
+            ):
+                return remaining, anchor, '已确认机械臂在本轮点位，点击后先收臂，再返充'
+        return None, None, '当前关节位置无法匹配本轮可恢复点位，请按现场流程收回行车位'
+
+    def recovery_return_status(self):
+        if self.active or not self.failed or self.capture_only:
+            if self.recovery_state == 'running':
+                retracting = self.step_index < self.recovery_retract_count
+                return {'state': 'running', 'available': False, 'retracting': retracting,
+                        'reason': '正在收臂，底盘保持停车' if retracting else '正在沿本轮路线返回充电'}
+            if self.recovery_state == 'complete':
+                return {'state': 'complete', 'available': False, 'reason': '已确认充电，底盘已停稳'}
+            return {'state': 'idle', 'available': False, 'reason': ''}
+        if self.recovery_home_step is None:
+            return {'state': 'unavailable', 'available': False, 'reason': '当前任务没有站点返充路线'}
+        retract, _, reason = self.recovery_return_plan()
+        return {'state': 'waiting', 'available': retract is not None, 'retracting': bool(retract),
+                'reason': reason}
+
+    def on_recover_home_request(self, request, response):
+        del request
+        if self.active or not self.failed or self.capture_only or self.recovery_home_step is None:
+            response.success, response.message = False, '当前没有待返充的中止任务'
+            return response
+        retract, anchor, reason = self.recovery_return_plan()
+        if retract is None:
+            response.success, response.message = False, reason
+            return response
+        step = deepcopy(self.recovery_home_step)
+        self.steps = [*deepcopy(retract), step,
+                      dict(action='wait_chassis_stopped', stable_seconds=1., step_timeout_sec=15.)]
+        self.recovery_retract_count = len(retract)
+        self.recovery_arm_anchor = anchor
+        self.station_context = None
+        self.generation += 1
+        self.step_index = 0
+        self.step_started = monotonic()
+        self.arm_control_mode = None
+        self.mux_run_ready = True  # Enable output only after the route segment and follow source are selected.
+        self.active, self.failed, self.phase = True, False, 'recovery_lock' if retract else 'ready'
+        self.recovery_state = 'running'
+        self.reset_device_checks()
+        response.success = True
+        response.message = '已受理，先收臂，再核对路线返充' if retract else '已受理返充，先核对本轮停车点与标准路线'
         return response
 
     def on_stop_request(self, request, response):
@@ -991,9 +1165,9 @@ class WorkflowController(Node):
                 Parameter('drive_direction', value=step['drive_direction']),
                 Parameter('reverse_return_to_start', value=step.get('return_to_start', False)),
             ]
-            if 'reverse_skip_intermediate_markers' in step:
+            if 'reverse_skip_intermediate_markers' in step or step.get('route_segment') in ('return_saved', 'home'):
                 parameters.append(Parameter('reverse_skip_intermediate_markers',
-                                            value=step['reverse_skip_intermediate_markers']))
+                                            value=step.get('reverse_skip_intermediate_markers', False)))
             self.add_callback(self.follow_parameters.set_parameters(parameters), self.on_follow_direction)
             return
         if self.phase in ("ready", 'follow_prepare'):
@@ -1158,6 +1332,9 @@ class WorkflowController(Node):
             final_marker = fresh and (self.follow_status == "stop_marker_final" or
                 (step.get('finish_at_first_marker', False) or step.get('stop_at_intermediate', False))
                 and self.follow_status == 'stop_marker_intermediate')
+            if final_marker and step.get('route_segment') == 'recover_home':
+                self.fail_workflow('已停在横线，尚未确认充电；请在现场核对充电桩')
+                return
             if boundary_confirmed and step.get("require_final_marker", False) and not (final_marker or route_complete):
                 self.fail_workflow("目标停止横线尚未确认，主线持续不可用；不会执行后续机械臂点位")
                 return
@@ -1215,6 +1392,8 @@ class WorkflowController(Node):
     def on_follow_finished(self, future):
         self.checked_bool(future, "ready")
         if not self.failed:
+            if self.current_step().get('stop_at_intermediate'):
+                self.station_route_reached = True
             if (self.workflow.get('arm_postures_before_chassis', False)
                     or self.workflow.get('lock_chassis_between_steps', False)):
                 self.phase = 'follow_finish_mux_pending'
@@ -1479,7 +1658,35 @@ class WorkflowController(Node):
             return False
         return True
 
+    def recovery_motion_ready(self):
+        if not self.recovery_safety_clear():
+            self.fail_workflow('返充过程中安全反馈失效，保持停车')
+            return False
+        retracting = self.step_index < self.recovery_retract_count
+        if retracting:
+            camera = self.camera_detection_status or {}
+            if camera.get('active') or camera.get('stop_pending') or not self.wheel_feedback_stopped(monotonic()):
+                self.fail_workflow('收臂期间底盘停稳或检测停止状态失效，保持停车')
+                return False
+            if self.phase in ('recovery_lock', 'recovery_lock_pending'):
+                if monotonic()-self.step_started > 5.:
+                    self.fail_workflow('等待底盘输出锁定超时，保持停车')
+                elif self.phase == 'recovery_lock' and self.mux_enable_client.service_is_ready():
+                    self.phase = 'recovery_lock_pending'
+                    self.request_bool(self.mux_enable_client, False, lambda result: self.checked_bool(result, 'ready'))
+                return False
+        elif not self.recovery_arm_stowed():
+            if (self.recovery_retract_count and self.step_index == self.recovery_retract_count
+                    and self.phase == 'ready' and monotonic()-self.step_started < 2.
+                    and self.wheel_feedback_stopped(monotonic())):
+                return False
+            self.fail_workflow('返充过程中机械臂行车位反馈失效，底盘保持停车')
+            return False
+        return True
+
     def advance(self):
+        if self.recovery_state == 'running' and not self.recovery_motion_ready():
+            return
         if self.safety_inhibited or not self.active or self.failed or self.program_stop_at is not None:
             if self.failed:
                 self.cancel_arm_execution_if_pending()
@@ -1491,11 +1698,22 @@ class WorkflowController(Node):
             else:
                 self.advance_final_capture(self.current_step())
             return
-        if not self.devices_checked and not self.advance_device_checks():
-            return
+        if not self.devices_checked:
+            # Arm and photo steps can leave the line camera paused when they fail.
+            if self.recovery_state == 'running' and not self.prepare_step_camera('line_follow'):
+                return
+            if not self.advance_device_checks():
+                return
+        if self.recovery_state == 'running' and self.recovery_arm_anchor is not None:
+            if not self.arm_matches(self.stationary_arm_positions(), self.recovery_arm_anchor):
+                self.fail_workflow('收臂前实际关节位置已变化，保持停车')
+                return
+            self.recovery_arm_anchor = None
         step = self.current_step()
         if step is None:
             self.active = False
+            if self.recovery_state == 'running':
+                self.recovery_state = 'complete'
             self.get_logger().info(f"Workflow '{self.workflow_name}' completed")
             if self.arm_control_mode == "admittance":
                 self.get_logger().info(
@@ -1514,7 +1732,7 @@ class WorkflowController(Node):
                 return
             status = self.camera_detection_status or {}
             if fresh and status.get('oline_mode') and status.get('state') in (
-                    'WAIT_DETECT', 'WAIT_NEXT', 'WAIT_SECOND_REQUEST'):
+                    'WAIT_DETECT', 'WAIT_NEXT', 'WAIT_SECOND_REQUEST', 'WAIT_RETRY'):
                 self.step_started = monotonic()  # Human waits do not consume motion timeouts.
 
         if (action == "line_follow" and self.phase == "follow_tracking"
@@ -1768,6 +1986,8 @@ class WorkflowController(Node):
                 or self.target_publisher.get_subscription_count() == 0
             ):
                 missing.append("MoveIt target subscriber/execution service")
+            if self.arm_joint_client is not None and not self.arm_joint_client.service_is_ready():
+                missing.append("MoveIt recorded joint waypoint service")
             try:
                 self.tf_buffer.lookup_transform("base_link", "tool0", Time())
             except TransformException:
@@ -2050,6 +2270,7 @@ class WorkflowController(Node):
 
     def advance_arm_move(self, step, now_ns):
         mode = step["control_mode"]
+        return_key = step.get('return_joint_waypoint')
         if self.phase == "ready":
             if not self.arm_ready():
                 return
@@ -2070,14 +2291,19 @@ class WorkflowController(Node):
                         )
                         self.waiting_for_wrench_logged = True
                     return
-            elif not self.execute_client.service_is_ready():
-                return
+            else:
+                client = self.arm_joint_client if return_key else self.execute_client
+                if client is None or not client.service_is_ready():
+                    return
+                if return_key and return_key not in self.arm_waypoint_joints:
+                    self.fail_workflow(f'本站没有去程关节记录 {return_key}，保持停车')
+                    return
             target = self.make_arm_target(step)
             if target is None:
                 return
             self.pending_arm_target = target
             self.pending_arm_skip = False
-            if mode == "moveit" and step.get("skip_if_at_target", False):
+            if mode == "moveit" and not return_key and step.get("skip_if_at_target", False):
                 try:
                     actual = self.tf_buffer.lookup_transform(
                         target.header.frame_id,
@@ -2103,6 +2329,9 @@ class WorkflowController(Node):
         elif self.phase == "arm_tracking":
             self.check_arm_tracking(step, now_ns)
         elif self.phase == "arm_arrival_delay" and now_ns >= self.deadline_ns:
+            if return_key or step.get('record_joint_waypoint'):
+                if not self.confirm_arm_waypoint(step, now_ns):
+                    return
             self.get_logger().info("Arm arrival delay finished; continuing workflow")
             self.complete_step()
 
@@ -2138,7 +2367,8 @@ class WorkflowController(Node):
 
     def arm_mode_ready(self):
         """模式已确认后投递目标；纯MoveIt任务不需要导纳开关服务。"""
-        mode = self.current_step()["control_mode"]
+        step = self.current_step()
+        mode = step["control_mode"]
         self.arm_control_mode = mode
         if mode == 'moveit' and self.pending_arm_skip:
             self.get_logger().info('当前位置及方向已达到初始目标，跳过重复运动')
@@ -2154,8 +2384,16 @@ class WorkflowController(Node):
             self.arm_best_error = float("inf")
             self.phase = "arm_tracking"
             return
+        if return_key := step.get('return_joint_waypoint'):
+            request = MoveToJointPositions.Request(
+                joint_names=JOINTS, positions=self.arm_waypoint_joints[return_key])
+            self.phase = "arm_pending"
+            self.arm_execution_future = self.arm_joint_client.call_async(request)
+            self.add_callback(self.arm_execution_future, self.on_arm_response)
+            self.get_logger().info(f'按本轮去程关节角规划返程：{return_key}')
+            return
         self.target_publisher.publish(self.pending_arm_target)
-        delivery_delay = float(self.current_step().get("delivery_delay", 0.2))
+        delivery_delay = float(step.get("delivery_delay", 0.2))
         self.deadline_ns = self.get_clock().now().nanoseconds + int(
             delivery_delay * 1_000_000_000
         )
@@ -2211,16 +2449,34 @@ class WorkflowController(Node):
 
     def finish_arm_arrival(self, now_ns):
         """Wait once after arrival while retaining the selected control mode."""
-        seconds = float(self.current_step().get("after_arrival_delay_sec", 0.0))
-        if seconds == 0.0:
+        step = self.current_step()
+        seconds = float(step.get("after_arrival_delay_sec", 0.0))
+        waypoint = step.get('record_joint_waypoint') or step.get('return_joint_waypoint')
+        if seconds == 0.0 and not waypoint:
             self.complete_step()
             return
+        self.arm_waypoint_arrival = monotonic()
         self.deadline_ns = now_ns + int(seconds * 1_000_000_000)
         self.phase = "arm_arrival_delay"
         self.get_logger().info(
             f"Arm arrived; waiting {seconds:.1f}s before the next workflow step. "
             f"Control mode remains {self.arm_control_mode}."
         )
+
+    def confirm_arm_waypoint(self, step, now_ns):
+        positions = self.stationary_arm_positions(received_after=self.arm_waypoint_arrival)
+        return_key = step.get('return_joint_waypoint')
+        if positions is not None and (not return_key or all(
+                abs(actual-target) <= .01
+                for actual, target in zip(positions, self.arm_waypoint_joints[return_key]))):
+            if record_key := step.get('record_joint_waypoint'):
+                self.arm_waypoint_joints[record_key] = positions
+                self.get_logger().info(
+                    f'记录本站去程关节角 {record_key}（度）：{[round(math.degrees(v), 3) for v in positions]}')
+            return True
+        if now_ns-self.deadline_ns > 2_000_000_000:
+            self.fail_workflow(f"{step.get('name', self.step_index)}：未能确认六轴关节停稳并到位")
+        return False
 
     def make_pose_array(self, step):
         target = PoseArray()
@@ -2255,7 +2511,8 @@ class WorkflowController(Node):
             else:
                 self.complete_step()
         else:
-            self.fail_workflow(f"Robot motion failed: {response.message}")
+            step = self.current_step() or {}
+            self.fail_workflow(f"Robot motion failed at {step.get('name', self.step_index)}: {response.message}")
 
     def complete_step(self):
         self.recovery_arm_target = None
@@ -2304,6 +2561,7 @@ class WorkflowController(Node):
         self.late_posture_stop_pending = False
 
     def fail_workflow(self, message):
+        self.recovery_state = 'idle'
         self.stop_capture_process()
         step = self.current_step()
         if step and step.get('action') == 'camera_detection':

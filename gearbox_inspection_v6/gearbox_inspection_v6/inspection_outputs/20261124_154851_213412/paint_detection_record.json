@@ -1,0 +1,47 @@
+{
+  "gearbox_model": "FL200",
+  "inspection_id": null,
+  "time": "2026-11-24 15:48:51",
+  "mode": "真实模型（仅漆面漏喷 YOLOv8-seg）",
+  "model_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/test-seg/yoloseg-test1/models/best.pt",
+  "rgb_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/test-seg/yoloseg-test1/original_images/seg-76.jpg",
+  "first_face_rgb_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/test-seg/yoloseg-test1/original_images/seg-76.jpg",
+  "result_image_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/system/gearbox_inspection_v6_麒麟试运行版/gearbox_inspection_v6/inspection_outputs/20261124_154851_213412/paint_detection_result.jpg",
+  "device": "cpu",
+  "task": "segment",
+  "imgsz": 640,
+  "conf": 0.35,
+  "iou": 0.5,
+  "model_names": {
+    "0": "missing"
+  },
+  "detected_counts": {
+    "0": 3
+  },
+  "detection_count": 3,
+  "mask_count": 3,
+  "detections": [
+    {
+      "class_id": 0,
+      "class_name": "missing",
+      "confidence": 0.8627921342849731
+    },
+    {
+      "class_id": 0,
+      "class_name": "missing",
+      "confidence": 0.8326106667518616
+    },
+    {
+      "class_id": 0,
+      "class_name": "missing",
+      "confidence": 0.47197750210762024
+    }
+  ],
+  "max_confidence": 0.8627921342849731,
+  "paint_state": "异常",
+  "paint_detail": "检出3处疑似漏喷区域（missing 3处，最高置信度 0.86），需复核",
+  "part_state": "未在本次任务运行",
+  "thickness_state": "未接入",
+  "overall_state": "未判定",
+  "warning": "模型仅训练 missing 类别；无检测不等于整机合格，结果需结合现场验证和人工复核。"
+}

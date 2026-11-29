@@ -1,0 +1,9 @@
+{"time": "2026-11-24T16:18:54+08:00", "message": "任务创建", "fields": {"gearbox_model": "FL200", "standard_um": {"minimum": 120.0, "maximum": 130.0}}}
+{"time": "2026-11-24T16:18:54+08:00", "message": "生产配置已保存：型号=FL200，膜厚标准={'minimum': 120.0, 'maximum': 130.0}", "fields": {}}
+{"time": "2026-11-24T16:18:54+08:00", "message": "发送机器人请求：start，message_id=41389acf087f4688924827dde19a27c4", "fields": {}}
+{"time": "2026-11-24T16:19:01+08:00", "message": "start 通信失败：[Errno 113] 没有到主机的路由。请先查询状态，避免重复发送新命令。", "fields": {}}
+{"time": "2026-11-24T16:19:13+08:00", "message": "发送机器人请求：stop，message_id=7ac743ecde58459ba1fc8760b9c9b5c6", "fields": {}}
+{"time": "2026-11-24T16:19:20+08:00", "message": "stop 通信失败：[Errno 113] 没有到主机的路由。请先查询状态，避免重复发送新命令。", "fields": {}}
+{"time": "2026-11-24T16:19:40+08:00", "message": "检测记录 CSV 已导出：/home/abc/变速箱检测记录.csv", "fields": {}}
+{"time": "2026-11-24T16:20:01+08:00", "message": "检测记录 CSV 已导出：/home/abc/桌面/变速箱检测记录.csv", "fields": {}}
+{"time": "2026-11-24T16:27:51+08:00", "message": "任务归档", "fields": {"status": "未完成", "verdict": "未判定"}}

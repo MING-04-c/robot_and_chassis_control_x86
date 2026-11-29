@@ -22,12 +22,13 @@ class Dashboard:
         'UPS output state unsafe': 'UPS 输出状态异常',
     }
 
-    def __init__(self, config):
+    def __init__(self, config, *, arm_on_startup=False):
         self.endpoint = f"{config['host']}:{config['port']}"
         self.can_arm = config['mode'] == 'armed'
         self.freshness = config['communication_loss_seconds']
         self.confirm_seconds = config['confirm_seconds']
-        self.armed = self.committed = False
+        self.armed = self.can_arm and arm_on_startup
+        self.committed = False
         self.revision = 0
         self.telemetry = self.last_sample = self.error = self.reason = None
         self.confirm_elapsed = None
@@ -64,7 +65,8 @@ class Dashboard:
         with ThreadingHTTPServer((HOST, port), handler) as server:
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            LOG.info('UPS dashboard: http://%s:%s (automatic shutdown shielded)', HOST, port)
+            LOG.info('UPS dashboard: http://%s:%s (automatic shutdown %s)',
+                     HOST, port, 'enabled' if self.armed else 'shielded')
             try:
                 yield
             finally:

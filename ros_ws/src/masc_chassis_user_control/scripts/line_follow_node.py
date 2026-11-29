@@ -111,7 +111,7 @@ class LineFollowNode(Node):
         self.charging_layout = self.declare_parameter('charging_status_layout', 'byte_flags', fixed).value
         if self.charging_layout not in ('bitfield32', 'byte_flags'):
             raise ValueError('充电状态布局必须是bitfield32或byte_flags')
-        self.dock_limit = float(self.declare_parameter('charging_search_distance', .10, fixed).value)
+        self.dock_limit = float(self.declare_parameter('charging_search_distance', .20, fixed).value)
         self.dock = None
         self.charge_value, self.charge_at, self.charge_stamp = None, None, None
         self.charge_frames = 0
@@ -271,7 +271,7 @@ class LineFollowNode(Node):
         self.create_service(Trigger, '~/ready', self.on_ready)
         self.create_service(Trigger, '~/resume_station', self.on_resume_station)
         self.create_service(Trigger, '~/save_route', self.on_save_route)
-        for segment in ('station', 'forward', 'home', 'return_saved'):
+        for segment in ('station', 'forward', 'home', 'return_saved', 'recover_home'):
             self.create_service(Trigger, '~/prepare_station_'+segment,
                 lambda request, response, mode=segment: self.prepare_station_segment(mode, response))
         self.add_on_set_parameters_callback(self.on_parameters)
@@ -787,8 +787,9 @@ class LineFollowNode(Node):
         stopped = (abs(self.latest_odom['v']) < .005 and abs(self.latest_odom['vy']) < .005
                    and abs(self.latest_odom['w']) < .015)
         feedback = self.return_visual_feedback()
-        near_start = (self.return_tracker.diagnostics.get('remaining_m', math.inf) <= self.dock_limit
-                      and math.dist(pose[:2], self.return_finish.goal) <= self.dock_limit)
+        entry_limit = min(.10, self.dock_limit)
+        near_start = (self.return_tracker.diagnostics.get('remaining_m', math.inf) <= entry_limit
+                      and math.dist(pose[:2], self.return_finish.goal) <= entry_limit)
         moving_straight = (self.latest_odom['v'] <= .005 and abs(self.latest_odom['vy']) < .005
                            and abs(self.latest_odom['w']) < .015)
         previous_dock_state = self.dock.state
@@ -860,9 +861,10 @@ class LineFollowNode(Node):
                            and math.dist(pose[:2], self.dock.marker_anchor) <= self.dock_limit
                            and self.dock.travel-self.dock.marker_travel+
                                math.dist(pose[:2], self.dock.previous) <= self.dock_limit)
+            entry_limit = min(.10, self.dock_limit)
             route_near = (pose is not None and self.return_tracker is not None
-                          and math.dist(pose[:2], self.return_tracker.points[-1]) <= self.dock_limit
-                          and self.return_tracker.diagnostics.get('remaining_m', math.inf) <= self.dock_limit)
+                          and math.dist(pose[:2], self.return_tracker.points[-1]) <= entry_limit
+                          and self.return_tracker.diagnostics.get('remaining_m', math.inf) <= entry_limit)
             near = (marker_near or route_near) and self.odom_reason(now) is None
             near = near and self.connected and self.comm_time is not None and now-self.comm_time <= self.input_timeout
             if self.dock.done:
@@ -927,7 +929,7 @@ class LineFollowNode(Node):
                         self.finish_entry_reason = 'confirmed_visual_path'
                         self.return_finish = ReverseFinishGuard(self.return_tracker, self.latest_odom['pose'],
                             replace(self.route_config, max_tracking_error=.10,
-                                    finish_extra_distance=self.dock_limit) if dock_active else self.route_config)
+                                    finish_extra_distance=min(.10, self.dock_limit)) if dock_active else self.route_config)
                         if abs(self.previous_v) > .005:
                             cap = self.route_config.max_curvature
                             self.return_finish.curvature = max(-cap, min(cap, self.previous_w/self.previous_v))
@@ -1527,8 +1529,10 @@ class LineFollowNode(Node):
             return SetParametersResult(successful=False, reason=self.checkpoint_invalid_reason)
         align_start = self.start_alignment_required(candidate)
         segment = getattr(self, 'station_segment_pending', '')
+        if segment == 'recover_home' and 'drive_direction' in updates and candidate.drive_direction == 'forward':
+            self.station_segment_pending = segment = ''
         resuming_forward = segment == 'forward'
-        resuming_reverse = segment == 'home'
+        resuming_reverse = segment in ('home', 'recover_home')
         if not self.enabled and enabled and segment:
             expected_direction = 'forward' if resuming_forward else 'reverse'
             if (candidate.drive_direction != expected_direction or self.odom_reason(time.monotonic()) is not None
@@ -1658,21 +1662,27 @@ class LineFollowNode(Node):
 
     def prepare_station_segment(self, segment, response):
         """只准备同一轮路线的换向上下文；不使能底盘，不发运动指令。"""
+        now = time.monotonic()
         if (self.enabled or self.navigation_mode != 'replay' or self.record_route
-                or self.odom_reason(time.monotonic()) is not None or self.standard_follower is None):
+                or self.odom_reason(now) is not None or self.standard_follower is None):
             response.success, response.message = False, '需要禁用循迹、有效标准路线与新鲜里程计'
+            return response
+        if segment == 'recover_home' and (not self.charging_mode or self.charging_signal(now) is None):
+            response.success, response.message = False, '返充需要有效的底盘充电状态反馈'
             return response
         odom = self.latest_odom
         if abs(odom['v']) > .005 or abs(odom['vy']) > .005 or abs(odom['w']) > .015:
             response.success, response.message = False, '换向前底盘必须停稳'
             return response
         from_forward = self.config.drive_direction == 'forward'
+        homing = segment in ('home', 'recover_home')
         if segment in ('station', 'return_saved'):
             valid = self.config.drive_direction == 'forward' and self.marker_gate.arrived and self.marker_gate.latched_kind == 'final'
             if segment == 'return_saved':
                 valid = valid and self.saved_middle is not None
         elif from_forward:
-            valid = (self.marker_gate.arrived and self.marker_gate.latched_kind == 'intermediate'
+            kinds = ('intermediate', 'final') if segment == 'recover_home' else ('intermediate',)
+            valid = (self.marker_gate.arrived and self.marker_gate.latched_kind in kinds
                      and self.standard_fault is None)
         else:
             valid = (self.config.drive_direction == 'reverse' and self.return_tracker is not None
@@ -1681,7 +1691,12 @@ class LineFollowNode(Node):
         if not valid:
             response.success, response.message = False, '当前不在本轮已确认的终点/中途横线，不能切换任务路线'
             return response
-        if segment == 'forward' or (segment == 'home' and from_forward):
+        if segment == 'recover_home' and not from_forward:
+            tracker = self.return_tracker
+            if math.dist(tracker.at(tracker.progress), odom['pose'][:2]) > tracker.config.max_tracking_error:
+                response.success, response.message = False, '停车位置已偏离本轮返程轨迹'
+                return response
+        if segment == 'forward' or (homing and from_forward):
             tracker = self.standard_follower.tracker
             progress = tracker.progress if from_forward else tracker.arc[-1]-self.return_tracker.progress
             if (not 0 <= progress <= tracker.arc[-1]
@@ -1693,9 +1708,9 @@ class LineFollowNode(Node):
             tracker.arrived = False
             tracker.diagnostics = dict(remaining_m=tracker.arc[-1]-progress, progress_m=progress)
             self.standard_finish = self.standard_visual_loss = self.standard_navigator = self.standard_fault = None
-            if from_forward:
+            if from_forward and self.marker_gate.latched_kind == 'intermediate':
                 self.saved_middle = (progress, tuple(odom['pose'][:2]))
-            if segment == 'home':
+            if homing:
                 self.load_return_route(self.standard_document)
                 route = self.standard_document
                 yaw = self.standard_follower.anchor[2]+wrap(route['points'][-1][2]-route['points'][0][2])
@@ -1769,9 +1784,12 @@ class LineFollowNode(Node):
             return reason
         recorded = (self.standard_document or {}).get('recording_config', {})
         reference = recorded.get('start_visual')
-        if reference is not None and (abs(geometry['error_normalized']-reference['error_normalized']) > .08
-                or abs(wrap(geometry['near_heading_rad']-reference['near_heading_rad'])) > .07):
-            return 'standard_start_differs_from_teach: 当前起步对线与录制时差异过大，请重新摆正'
+        if reference is not None:
+            lateral = abs(geometry['error_normalized']-reference['error_normalized'])
+            heading = abs(wrap(geometry['near_heading_rad']-reference['near_heading_rad']))
+            if lateral > .08 or heading > .07:
+                return ('standard_start_differs_from_teach: 当前起步对线与录制起点不一致，'
+                        f'横向偏差 {lateral:.3f}（限 0.080），朝向偏差 {math.degrees(heading):.1f}°（限 4.0°）')
         for key in ('image_forward_direction', 'steering_sign', 'vehicle_reference_x_ratio', 'vehicle_reference_y_ratio'):
             if key in recorded.get('control', {}) and getattr(config, key) != recorded['control'][key]:
                 return 'standard_camera_config_changed: 相机方向/安装参考已变化，请重新录制'

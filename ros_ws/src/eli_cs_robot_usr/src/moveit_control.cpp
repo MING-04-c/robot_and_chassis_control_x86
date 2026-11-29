@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -19,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include <eli_common_interface/srv/move_to_joint_positions.hpp>
 #include <geometry_msgs/msg/pose_array.hpp>
 #include <moveit/move_group_interface/move_group_interface.h>
 #include <moveit/robot_trajectory/robot_trajectory.h>
@@ -187,6 +189,13 @@ public:
         std_srvs::srv::Trigger::Response::SharedPtr response) {
         execute_latest(response);
       });
+    execute_joints_service_ = create_service<MoveToJointPositions>(
+      "~/move_to_joints",
+      [this](
+        const MoveToJointPositions::Request::SharedPtr request,
+        MoveToJointPositions::Response::SharedPtr response) {
+        execute_joint_target(*request, *response);
+      });
 
     RCLCPP_INFO(
       get_logger(),
@@ -202,6 +211,35 @@ public:
   }
 
 private:
+  using MoveToJointPositions = eli_common_interface::srv::MoveToJointPositions;
+
+  struct ExecutionGuard
+  {
+    std::atomic_bool & flag;
+    ~ExecutionGuard() {flag.store(false);}
+  };
+
+  template<typename Response>
+  bool begin_execution(Response & response, unsigned & epoch, geometry_msgs::msg::PoseArray * target = nullptr)
+  {
+    std::lock_guard<std::mutex> lock(target_mutex_);
+    if (safety_inhibited_) {
+      response.message = "Safety recovery is latched";
+      return false;
+    }
+    if (executing_) {
+      response.message = "An execution is already in progress";
+      return false;
+    }
+    if (target) {
+      *target = latest_target_;
+    }
+    epoch = motion_epoch_;
+    active_epoch_ = epoch;
+    executing_ = true;
+    return true;
+  }
+
   void cancel_motion()
   {
     {
@@ -349,32 +387,12 @@ private:
 
   void execute_latest(std_srvs::srv::Trigger::Response::SharedPtr response)
   {
-    if (safety_inhibited_) {
-      response->success = false;
-      response->message = "Safety recovery is latched";
-      return;
-    }
     unsigned epoch;
     geometry_msgs::msg::PoseArray target;
-    {
-      std::lock_guard<std::mutex> lock(target_mutex_);
-      if (executing_) {
-        response->success = false;
-        response->message = "An execution is already in progress";
-        return;
-      }
-      epoch = motion_epoch_;
-      active_epoch_ = epoch;
-      executing_ = true;
-      target = latest_target_;
+    if (!begin_execution(*response, epoch, &target)) {
+      return;
     }
-
-    struct ExecutionGuard
-    {
-      std::atomic_bool & flag;
-      // 无论后面规划成功、失败还是提前 return，都自动清除执行标志。
-      ~ExecutionGuard() {flag.store(false);}
-    } guard{executing_};
+    ExecutionGuard guard{executing_};
 
     if (target.poses.empty()) {
       response->success = false;
@@ -434,6 +452,57 @@ private:
     // 多点时，机械臂会按 waypoints 的顺序逐段做笛卡尔插值。
     // 规划过程仍然会检查碰撞、关节限制和逆运动学是否有解。
     execute_cartesian_path(target.poses, response, epoch);
+  }
+
+  void execute_joint_target(
+    const MoveToJointPositions::Request & request, MoveToJointPositions::Response & response)
+  {
+    unsigned epoch;
+    if (!begin_execution(response, epoch)) {
+      return;
+    }
+    ExecutionGuard guard{executing_};
+    if (initialize_before_execution_ && !initial_pose_executed_) {
+      response.message = "MoveIt executor has not completed initialization";
+      return;
+    }
+
+    const auto & group_joints = move_group_->getJointNames();
+    std::map<std::string, double> target;
+    for (std::size_t i = 0; i < request.joint_names.size(); ++i) {
+      const auto & name = request.joint_names[i];
+      if (std::find(group_joints.cbegin(), group_joints.cend(), name) == group_joints.cend() ||
+        !std::isfinite(request.positions[i]) || !target.emplace(name, request.positions[i]).second)
+      {
+        response.message = "Joint target has an unknown, duplicate or invalid joint";
+        return;
+      }
+    }
+    if (target.size() != group_joints.size() || !move_group_->setJointValueTarget(target)) {
+      response.message = "Joint target is incomplete or outside the robot joint limits";
+      return;
+    }
+    if (motion_cancelled(epoch)) {
+      response.message = "Execution cancelled";
+      return;
+    }
+    // Let the move_group server use its live joint state as the planning start.
+    move_group_->setStartStateToCurrentState();
+    moveit::planning_interface::MoveGroupInterface::Plan plan;
+    const auto planning_result = move_group_->plan(plan);
+    if (planning_result != moveit::core::MoveItErrorCode::SUCCESS) {
+      response.message = "MoveIt could not plan to the recorded joint waypoint (code " +
+        std::to_string(planning_result.val) + ")";
+      return;
+    }
+    if (motion_cancelled(epoch)) {
+      response.message = "Plan cancelled";
+      return;
+    }
+    const auto result = move_group_->execute(plan);
+    response.success = !motion_cancelled(epoch) && result == moveit::core::MoveItErrorCode::SUCCESS;
+    response.message = response.success ?
+      "Recorded joint waypoint reached" : "Recorded joint trajectory failed or was cancelled";
   }
 
   void execute_pose_plan(
@@ -567,6 +636,7 @@ private:
   // ROS 2 通信对象：订阅者和服务端。
   rclcpp::Subscription<geometry_msgs::msg::PoseArray>::SharedPtr target_subscription_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr execute_service_;
+  rclcpp::Service<MoveToJointPositions>::SharedPtr execute_joints_service_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr cancel_service_;
   rclcpp::TimerBase::SharedPtr cancel_timer_;
   geometry_msgs::msg::PoseArray latest_target_;

@@ -1,0 +1,4 @@
+{"time": "2026-11-24T18:06:43+08:00", "message": "任务创建", "fields": {"gearbox_model": "FL200", "standard_um": {"minimum": 120.0, "maximum": 130.0}}}
+{"time": "2026-11-24T18:06:43+08:00", "message": "生产配置已保存：型号=FL200，膜厚标准={'minimum': 120.0, 'maximum': 130.0}", "fields": {}}
+{"time": "2026-11-24T18:06:43+08:00", "message": "发送机器人请求：start，message_id=3138f34dc08444868af822607fc02415", "fields": {}}
+{"time": "2026-11-24T18:06:47+08:00", "message": "任务归档", "fields": {"status": "未完成", "verdict": "未判定"}}

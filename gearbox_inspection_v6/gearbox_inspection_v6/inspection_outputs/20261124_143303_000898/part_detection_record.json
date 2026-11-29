@@ -1,0 +1,44 @@
+{
+  "gearbox_model": "FL200",
+  "inspection_id": null,
+  "time": "2026-11-24 14:33:03",
+  "mode": "真实模型（仅零件漏装）",
+  "model_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/test/inspection_system/models/best.pt",
+  "rgb_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/test/yolo-test3/images/train/yolo-113.png",
+  "second_face_rgb_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/test/yolo-test3/images/train/yolo-113.png",
+  "result_image_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/system/gearbox_inspection_v6_麒麟试运行版/gearbox_inspection_v6/inspection_outputs/20261124_143303_000898/part_detection_result.jpg",
+  "device": "cpu",
+  "imgsz": 1024,
+  "conf": 0.35,
+  "iou": 0.5,
+  "model_names": {
+    "0": "小零件",
+    "1": "竖杆",
+    "2": "线束"
+  },
+  "detected_counts": {
+    "2": 1,
+    "0": 1,
+    "1": 1
+  },
+  "expected_counts": {
+    "0": {
+      "name": "小零件",
+      "count": 1
+    },
+    "1": {
+      "name": "竖杆",
+      "count": 1
+    },
+    "2": {
+      "name": "线束",
+      "count": 1
+    }
+  },
+  "part_state": "合格",
+  "part_detail": "小零件 1/1；竖杆 1/1；线束 1/1",
+  "discrepancies": [],
+  "paint_state": "未接入",
+  "thickness_state": "未接入",
+  "overall_state": "未判定"
+}

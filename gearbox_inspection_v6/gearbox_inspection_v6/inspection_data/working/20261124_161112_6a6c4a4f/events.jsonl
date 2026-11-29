@@ -1,0 +1,32 @@
+{"time": "2026-11-24T16:11:12+08:00", "message": "任务创建", "fields": {"gearbox_model": "FL200", "standard_um": {"minimum": 120.0, "maximum": 130.0}}}
+{"time": "2026-11-24T16:11:12+08:00", "message": "生产配置已保存：型号=FL200，膜厚标准={'minimum': 120.0, 'maximum': 130.0}", "fields": {}}
+{"time": "2026-11-24T16:11:12+08:00", "message": "发送机器人请求：start，message_id=dab371f958d845e38f6dbe704d99b9d1", "fields": {}}
+{"time": "2026-11-24T16:11:21+08:00", "message": "start 通信失败：[Errno 113] 没有到主机的路由。请先查询状态，避免重复发送新命令。", "fields": {}}
+{"time": "2026-11-24T16:13:45+08:00", "message": "图像入档", "fields": {"key": "face1", "sha256": "ec2d739897152a8395cc201a918965c968ff5c2d1998eb0af7cea030adfb8aa4"}}
+{"time": "2026-11-24T16:13:45+08:00", "message": "已人工导入第一面 · 海康漏喷原图：/media/abc/D6A0A29CA0A2831B/visual-inspection/test-seg/yoloseg-test1/original_images/seg-76.jpg", "fields": {}}
+{"time": "2026-11-24T16:13:54+08:00", "message": "图像入档", "fields": {"key": "depth_rgb", "sha256": "32ebcc63c88f60b382e6bd561a2c566c50bdcf6d200d88a4f6d661697967c18b"}}
+{"time": "2026-11-24T16:13:54+08:00", "message": "已人工导入第一面 · 深度相机 RGB 原图：/media/abc/D6A0A29CA0A2831B/visual-inspection/hao5/rgb_001.png", "fields": {}}
+{"time": "2026-11-24T16:14:02+08:00", "message": "图像入档", "fields": {"key": "depth_raw", "sha256": "f7bcb93919731d374fdd2d6548e43aa65f4394d84b1f0ed2fa008485641b9f5a"}}
+{"time": "2026-11-24T16:14:02+08:00", "message": "已人工导入第一面 · 原始深度图：/media/abc/D6A0A29CA0A2831B/visual-inspection/hao5/d2c_depth_raw_uint16.png", "fields": {}}
+{"time": "2026-11-24T16:14:16+08:00", "message": "图像入档", "fields": {"key": "face2", "sha256": "85d926a4ddbe27f7f220690db256378fb7148108e54c19ccc70f685de7db21a0"}}
+{"time": "2026-11-24T16:14:17+08:00", "message": "已人工导入第二面 · 海康漏装原图：/media/abc/D6A0A29CA0A2831B/visual-inspection/test/yolo-test3/images/train/yolo-113.png", "fields": {}}
+{"time": "2026-11-24T16:14:20+08:00", "message": "开始漏装模型推理：/media/abc/D6A0A29CA0A2831B/visual-inspection/test/yolo-test3/images/train/yolo-113.png", "fields": {}}
+{"time": "2026-11-24T16:14:20+08:00", "message": "模型已加载，类别：0=小零件，1=竖杆，2=线束", "fields": {}}
+{"time": "2026-11-24T16:14:20+08:00", "message": "开始推理：device=cpu，imgsz=1024，conf=0.35", "fields": {}}
+{"time": "2026-11-24T16:14:20+08:00", "message": "漏装结果：合格；小零件 1/1；竖杆 1/1；线束 1/1", "fields": {}}
+{"time": "2026-11-24T16:14:20+08:00", "message": "结果图与 JSON 记录已保存：/media/abc/D6A0A29CA0A2831B/visual-inspection/system/gearbox_inspection_v6_麒麟试运行版/gearbox_inspection_v6/inspection_outputs/20261124_161420_777886", "fields": {}}
+{"time": "2026-11-24T16:14:20+08:00", "message": "综合质量判定等待漏喷、测厚和漏装三项完整结果。", "fields": {}}
+{"time": "2026-11-24T16:14:20+08:00", "message": "图像入档", "fields": {"key": "part_result", "sha256": "a3b39674b2950baf32bf513ffa09395033bd6cff8aad1dbcaab05cf46bb8d0ae"}}
+{"time": "2026-11-24T16:14:20+08:00", "message": "结果文件入档", "fields": {"key": "part_record"}}
+{"time": "2026-11-24T16:14:20+08:00", "message": "检测结果更新", "fields": {"item": "part"}}
+{"time": "2026-11-24T16:14:22+08:00", "message": "开始漏喷模型推理：/media/abc/D6A0A29CA0A2831B/visual-inspection/test-seg/yoloseg-test1/original_images/seg-76.jpg", "fields": {}}
+{"time": "2026-11-24T16:14:22+08:00", "message": "漏喷分割模型已加载，task=segment，类别：0=missing", "fields": {}}
+{"time": "2026-11-24T16:14:22+08:00", "message": "开始漏喷分割推理：device=cpu，imgsz=640，conf=0.35，iou=0.5", "fields": {}}
+{"time": "2026-11-24T16:14:22+08:00", "message": "漏喷结果：异常；检出3处疑似漏喷区域（missing 3处，最高置信度 0.86），需复核", "fields": {}}
+{"time": "2026-11-24T16:14:22+08:00", "message": "漏喷模型类别：{0: 'missing'}；目标数=3，分割掩膜数=3", "fields": {}}
+{"time": "2026-11-24T16:14:22+08:00", "message": "漏喷结果图与 JSON 记录已保存：/media/abc/D6A0A29CA0A2831B/visual-inspection/system/gearbox_inspection_v6_麒麟试运行版/gearbox_inspection_v6/inspection_outputs/20261124_161422_244590", "fields": {}}
+{"time": "2026-11-24T16:14:22+08:00", "message": "注意：当前模型主要训练 missing（漏喷）类别；检出区域需复核，无检出不代表整机合格。", "fields": {}}
+{"time": "2026-11-24T16:14:22+08:00", "message": "图像入档", "fields": {"key": "paint_result", "sha256": "d7214da3775d536c21cf19ff2106bb7d0abeec99458689de3a1beea411e2915f"}}
+{"time": "2026-11-24T16:14:22+08:00", "message": "结果文件入档", "fields": {"key": "paint_record"}}
+{"time": "2026-11-24T16:14:22+08:00", "message": "检测结果更新", "fields": {"item": "paint"}}
+{"time": "2026-11-24T16:15:02+08:00", "message": "任务归档", "fields": {"status": "未完成", "verdict": "未判定"}}

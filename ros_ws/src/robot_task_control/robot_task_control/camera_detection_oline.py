@@ -14,6 +14,7 @@ from robot_task_control.station_cycle import STATION_ROLES
 
 HOME_WAIT_STATES = ('WAIT_DETECT', 'WAIT_NEXT', 'WAIT_SECOND_REQUEST')
 TERMINAL_RETURN_STATES = ('WAIT_TERMINAL_RETURN', 'WAIT_TERMINAL_RESULT')
+FEEDBACK_TIMEOUT = '关节、原始力或滤波力数据超时'
 
 
 class CameraDetectionOline(CameraDetectionTask):
@@ -68,9 +69,35 @@ class CameraDetectionOline(CameraDetectionTask):
         self.operation = None
 
     def start_request(self, request, response):
+        if (self.phase == 'FAULT' and self.operator_stop_at is None
+                and self.detail == FEEDBACK_TIMEOUT
+                and (self.cancel_future is None or self.cancel_future.done())
+                and monotonic()-self.detect_at < 1. and self.detect.get('stop_confirmed') is True):
+            self.reset_for_new_task()
+            self.transition('IDLE', '本次已到站，清理上一轮已确认停止的反馈超时')
         if self.phase == 'IDLE':
             self.station_role = 'standard'
         return super().start_request(request, response)
+
+    def detector_state_ready(self):
+        return super().detector_state_ready() or (
+            self.detect.get('state') == 'FAULT' and self.detect.get('message') == FEEDBACK_TIMEOUT
+            and self.detect.get('stop_confirmed') is True)
+
+    def retry_issue(self):
+        issue = self.readiness_issue()
+        if issue:
+            return issue
+        if self.started_detection and self.detect.get('stop_confirmed') is not True:
+            return '等待测厚动作停止确认'
+        try:
+            if self.tf_wait_since is not None and monotonic()-self.tf_wait_since >= 1.:
+                self.tf_wait_since = None
+            if self.snapshot and self.check_stationary():
+                return ''
+        except (ValueError, KeyError):
+            return '机械臂已离开本轮拍照位，请中止任务并确认现场位置'
+        return '等待拍照位的新鲜位姿反馈'
 
     def reset_for_new_task(self):
         self.reset_cycle(False)
@@ -100,6 +127,20 @@ class CameraDetectionOline(CameraDetectionTask):
     def detect_request(self, request, response):
         del request
         role = getattr(self, 'station_role', 'standard')
+        if self.phase == 'WAIT_RETRY':
+            self.update_battery()
+            issue = ('底盘已锁定低电量回桩' if self.low_battery_return_pending else self.retry_issue())
+            if issue:
+                response.success, response.message = False, issue
+                return response
+            expected, completed = self.expected_point_ids.copy(), self.completed_point_ids.copy()
+            self.reset_cycle(True)
+            self.expected_point_ids, self.completed_point_ids = expected, completed
+            self.home_recorded = False
+            self.tf_wait_since = None
+            self.transition('WAIT_READY', '收到本站重拍请求；重新采图并生成新批次')
+            response.success, response.message = True, '重拍请求已接受'
+            return response
         next_face = role == 'middle_detect' and self.phase == 'WAIT_SECOND_REQUEST'
         if (role in ('middle_wait', 'terminal_photo')
                 or (not next_face and self.phase not in ('WAIT_DETECT', 'WAIT_NEXT'))):
@@ -126,11 +167,13 @@ class CameraDetectionOline(CameraDetectionTask):
 
     def go_home_request(self, request, response):
         del request
-        if self.phase not in HOME_WAIT_STATES:
+        if self.phase not in (*HOME_WAIT_STATES, 'WAIT_RETRY'):
             response.success, response.message = False, '请等待机械臂回到第一面拍照位；当前：'+self.phase
             return response
-        if not self.ready():
-            response.success, response.message = False, self.readiness_issue()
+        issue = (self.retry_issue() if self.phase == 'WAIT_RETRY'
+                 else '' if self.ready() else self.readiness_issue())
+        if issue:
+            response.success, response.message = False, issue
             return response
         self.home_requested = True
         self.return_reason = 'go_home'
@@ -255,14 +298,36 @@ class CameraDetectionOline(CameraDetectionTask):
         self.last_cycle_error = str(reason)
         self.transition('WAIT_NEXT', '本轮未完成且已在拍照原位；等待主机重新检测或回家：'+str(reason))
 
+    def fail(self, message):
+        capture_issue = str(message).startswith((
+            '拍照或发送失败', '采集或发送超时', '等待麒麟确认照片保存超时',
+            '照片保存确认失败', '等待主机本次结果超时',
+        ))
+        if (getattr(self, 'station_role', 'standard') in ('middle_detect', 'terminal_photo')
+                and self.snapshot and (
+                    (self.phase in ('CAPTURE', 'WAIT_SAVED', 'WAIT_RESULT') and capture_issue)
+                    or (self.phase == 'RUNNING' and message == FEEDBACK_TIMEOUT
+                        and self.detect.get('state') == 'FAULT'))):
+            self.stop_capture()
+            self.last_cycle_error = str(message)
+            self.transition('WAIT_RETRY', '本站检测中断，等待确认拍照位与运动就绪后重试：'+str(message))
+            return
+        super().fail(message)
+
     def advance(self):
         self.check_hardware()
+        if self.phase == 'WAIT_RETRY':
+            if self.low_battery_return_pending and not self.retry_issue():
+                self.home_requested = True
+                self.return_reason = 'low_battery'
+                self.transition('DONE', '电量低于阈值且拍照位已确认，放行回桩')
+            return
         if self.return_if_safe():
             return
         if self.phase in (*HOME_WAIT_STATES, *TERMINAL_RETURN_STATES, 'WAIT_SAVED'):
             if not self.connected() or monotonic()-self.detect_at > 2.:
                 raise ValueError('等待主机期间真机外控或检测状态断流')
-            if self.detect.get('state') == 'FAULT' and not self.detector_cancelled():
+            if self.detect.get('state') == 'FAULT' and not self.detector_state_ready():
                 raise ValueError(self.detect.get('message', '检测器故障'))
             if self.phase in ('WAIT_SAVED', 'WAIT_DETECT'):
                 self.check_stationary()
@@ -296,9 +361,11 @@ class CameraDetectionOline(CameraDetectionTask):
         self.publish_oline_status()
 
     def publish_oline_status(self):
-        can_go_home = self.phase in HOME_WAIT_STATES
+        can_go_home = self.phase in (*HOME_WAIT_STATES, 'WAIT_RETRY')
         waiting_for_motion = can_go_home or self.phase in TERMINAL_RETURN_STATES
-        motion_issue = self.readiness_issue() if waiting_for_motion else ''
+        retry_issue = self.retry_issue() if self.phase == 'WAIT_RETRY' else ''
+        motion_issue = (retry_issue if self.phase == 'WAIT_RETRY'
+                        else self.readiness_issue() if waiting_for_motion else '')
         self.status_pub.publish(String(data=json.dumps({
             'workflow': 'camera_detection_oline', 'oline_mode': True,
             'state': self.phase, 'phase': self.phase, 'message': self.detail,
@@ -315,6 +382,9 @@ class CameraDetectionOline(CameraDetectionTask):
             'return_station_available': self.phase == 'WAIT_TERMINAL_RESULT' and not motion_issue,
             'go_home_available': can_go_home and not motion_issue,
             'motion_wait_reason': motion_issue,
+            'retry_available': (self.phase == 'WAIT_RETRY' and not retry_issue
+                                and not self.low_battery_return_pending),
+            'retry_wait_reason': retry_issue,
             'detect_state': self.detect.get('state'),
             'capture_manifest_sha256': (self.snapshot or {}).get('capture_manifest_sha256'),
             'expected_capture_files': (self.snapshot or {}).get('expected_capture_files', THREE_CAPTURE_FILES),

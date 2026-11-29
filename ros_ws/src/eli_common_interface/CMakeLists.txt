@@ -16,6 +16,7 @@ rosidl_generate_interfaces(
   "srv/GetTaskStatus.srv"
   "srv/GetRobotMode.srv"
   "srv/GetSafetyMode.srv"
+  "srv/MoveToJointPositions.srv"
   "srv/SetIO.srv"
   "srv/SetSpeedSliderFraction.srv"
   "srv/SetPayload.srv"

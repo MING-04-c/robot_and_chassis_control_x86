@@ -84,6 +84,45 @@ def test_home_resume_keeps_reverse_progress_and_finish_guard():
     assert node.return_finish is guard
 
 
+def test_recovery_keeps_reverse_anchor_and_rejects_an_off_route_stop():
+    node = context()
+    node.charging_mode = True
+    node.charging_signal = Mock(return_value=None)
+    assert not LineFollowNode.prepare_station_segment(node, 'recover_home', Trigger.Response()).success
+    node.charging_signal.return_value = False
+    tracker = node.return_tracker
+    node.latest_odom['pose'] = (.8, .5, 0.)
+    assert not LineFollowNode.prepare_station_segment(node, 'recover_home', Trigger.Response()).success
+    node.latest_odom['pose'] = (.8, 0., 0.)
+    assert LineFollowNode.prepare_station_segment(node, 'recover_home', Trigger.Response()).success
+    assert node.station_segment_pending == 'recover_home'
+    assert node.return_tracker is tracker and tracker.progress == 1.2
+
+
+def test_recovery_from_terminal_uses_the_original_forward_route():
+    node = context()
+    node.config.drive_direction = 'forward'
+    node.marker_gate.latched_kind = 'final'
+    node.charging_mode = True
+    node.charging_signal = Mock(return_value=False)
+    node.standard_fault = None
+    node.standard_document = {'points': [[i*.1, 0., 0.] for i in range(21)]}
+    tracker = node.standard_follower.tracker
+    tracker.progress = 1.9
+    node.latest_odom['pose'] = (1.9, 0., 0.)
+    node.saved_middle = (.8, (.8, 0.))
+    node.route_config = tracker.config
+    node.reverse_route_lookahead = tracker.config.lookahead
+    node.reverse_route_max_curvature = tracker.config.max_curvature
+    node.load_return_route = Mock()
+
+    assert LineFollowNode.prepare_station_segment(node, 'recover_home', Trigger.Response()).success
+    node.load_return_route.assert_called_once_with(node.standard_document)
+    assert node.return_tracker.progress == pytest.approx(.1)
+    assert node.return_tracker.at(node.return_tracker.progress) == pytest.approx((1.9, 0.))
+    assert node.saved_middle == (.8, (.8, 0.))
+
+
 @pytest.mark.parametrize('change', ['enabled', 'stale', 'moving', 'unconfirmed', 'off_route'])
 def test_reject_unconfirmed_or_discontinuous_midpoint(change):
     node = context()

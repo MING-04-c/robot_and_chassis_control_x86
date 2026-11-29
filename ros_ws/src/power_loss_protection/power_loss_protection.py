@@ -306,10 +306,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["check", "probe", "monitor", "run", "can-start", "launch"])
     parser.add_argument("--config", default=str(HERE/"config.json"))
-    parser.add_argument("--dashboard", action="store_true", help="Serve the loopback dashboard with shutdown shielded")
+    parser.add_argument("--dashboard", action="store_true", help="Serve the loopback dashboard")
+    parser.add_argument("--arm-on-startup", action="store_true", help="Enable automatic shutdown at dashboard startup")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     c = load_config(args.config)
+    if args.arm_on_startup and (
+        not args.dashboard or args.command not in ("run", "monitor") or c["mode"] != "armed"
+    ):
+        parser.error("--arm-on-startup requires an armed run or monitor with --dashboard")
     if args.command == "check":
         print(f"Valid configuration; mode={c['mode']}; transport={c['transport']}")
     elif args.command == "probe":
@@ -332,7 +337,7 @@ def main():
         if args.command == "run" and c["mode"] != "armed":
             raise ValueError("Formal run requires mode=armed; use monitor with observe config for read-only monitoring")
         if args.dashboard:
-            dashboard = Dashboard(c)
+            dashboard = Dashboard(c, arm_on_startup=args.arm_on_startup)
             with dashboard.serve():
                 monitor(c, dashboard)
         else:

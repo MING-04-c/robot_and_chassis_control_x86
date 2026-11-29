@@ -458,7 +458,7 @@ class ReverseFinishGuard:
                                     charging_search_distance_m=charging_search_distance,
                                     charging_search_travel_m=charging_search_travel)
             # The old route-end fence is intentionally no longer applied after
-            # the terminal marker; ChargingDock owns this marker-relative 10 cm leg.
+            # the terminal marker; ChargingDock owns this marker-relative search leg.
             distance_limit_exceeded = False
         if distance_limit_exceeded or self.travel > self.travel_limit:
             self.fault = 'reverse_finish_search_limit'

@@ -1,0 +1,5 @@
+{"time": "2026-11-24T15:49:10+08:00", "message": "任务创建", "fields": {"gearbox_model": "FL200", "standard_um": {"minimum": 120.0, "maximum": 130.0}}}
+{"time": "2026-11-24T15:49:10+08:00", "message": "生产配置已保存：型号=FL200，膜厚标准={'minimum': 120.0, 'maximum': 130.0}", "fields": {}}
+{"time": "2026-11-24T15:49:10+08:00", "message": "发送机器人请求：start，message_id=21f14dc45729458eabfd941068e36be4", "fields": {}}
+{"time": "2026-11-24T15:49:16+08:00", "message": "start 通信失败：[Errno 113] 没有到主机的路由。请先查询状态，避免重复发送新命令。", "fields": {}}
+{"time": "2026-11-24T16:02:24+08:00", "message": "任务归档", "fields": {"status": "未完成", "verdict": "未判定"}}

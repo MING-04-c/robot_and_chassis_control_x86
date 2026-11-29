@@ -1,0 +1,9 @@
+{"time": "2026-11-24T16:15:07+08:00", "message": "任务创建", "fields": {"gearbox_model": "FL200", "standard_um": {"minimum": 120.0, "maximum": 130.0}}}
+{"time": "2026-11-24T16:15:07+08:00", "message": "生产配置已保存：型号=FL200，膜厚标准={'minimum': 120.0, 'maximum': 130.0}", "fields": {}}
+{"time": "2026-11-24T16:15:07+08:00", "message": "发送机器人请求：start，message_id=2423c39209c64982be907ea04a087fd9", "fields": {}}
+{"time": "2026-11-24T16:15:14+08:00", "message": "start 通信失败：[Errno 113] 没有到主机的路由。请先查询状态，避免重复发送新命令。", "fields": {}}
+{"time": "2026-11-24T16:18:11+08:00", "message": "发送机器人请求：go_home，message_id=5bce325517fd47f1a8ad797f8426b65f", "fields": {}}
+{"time": "2026-11-24T16:18:18+08:00", "message": "go_home 通信失败：[Errno 113] 没有到主机的路由。请先查询状态，避免重复发送新命令。", "fields": {}}
+{"time": "2026-11-24T16:18:22+08:00", "message": "发送机器人请求：stop，message_id=835ea996c1644e948ef6c9b193903df3", "fields": {}}
+{"time": "2026-11-24T16:18:31+08:00", "message": "stop 通信失败：[Errno 113] 没有到主机的路由。请先查询状态，避免重复发送新命令。", "fields": {}}
+{"time": "2026-11-24T16:18:35+08:00", "message": "任务归档", "fields": {"status": "未完成", "verdict": "未判定"}}

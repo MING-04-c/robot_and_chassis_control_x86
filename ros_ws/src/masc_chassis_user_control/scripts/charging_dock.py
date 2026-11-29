@@ -10,9 +10,9 @@ LINE_LOSS_MAX_SPEED = .012
 
 
 class ChargingDock:
-    def __init__(self, route, max_distance=.10):
-        if not .01 <= max_distance <= .10:
-            raise ValueError('充电额外搜索距离必须在0.01～0.10m内')
+    def __init__(self, route, max_distance=.20):
+        if not .01 <= max_distance <= .20:
+            raise ValueError('充电额外搜索距离必须在0.01～0.20m内')
         self.approach_route = route
         self.route = replace(route, finish_goal_heading=math.radians(3.), finish_goal_lateral=.04,
                              visual_goal_lateral_m=.015)
@@ -60,7 +60,8 @@ class ChargingDock:
         if now-self.started > 90.:
             return self.fail('timeout')
         if self.marker_anchor is not None:
-            if self.travel-self.marker_travel > self.limit+1e-6 or math.dist(pose[:2], self.marker_anchor) > self.limit+1e-6:
+            if (self.travel-self.marker_travel >= self.limit-1e-6
+                    or math.dist(pose[:2], self.marker_anchor) >= self.limit-1e-6):
                 return self.fail('search_limit')
             if now-self.marker_at > 30.:
                 return self.fail('charge_not_detected')

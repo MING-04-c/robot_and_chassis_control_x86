@@ -783,7 +783,7 @@ class ChargingDockTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 replace(ControlConfig(), stop_marker_creep_speed=speed).validate()
 
-    def test_align_before_motion_then_search_only_ten_cm(self):
+    def test_align_before_motion_then_search_up_to_twenty_cm(self):
         from charging_dock import ChargingDock
         dock, config = ChargingDock(RouteConfig()), ControlConfig()
         for frame in range(12):
@@ -798,7 +798,9 @@ class ChargingDockTests(unittest.TestCase):
         self.assertEqual(result[1:3], (0., 0.), '对齐后必须直线后退')
         result = dock.command((0., 0., 0.), self.feedback(), 24, 2.4, config, True, True, 0.)
         self.assertNotEqual(result[3], 'reverse_route_complete', '横线不能冒充已充电')
-        result = dock.command((-.101, 0., 0.), self.feedback(), 25, 2.5, config, True, True, 0.)
+        result = dock.command((-.199, 0., 0.), self.feedback(), 25, 2.5, config, True, True, 0.)
+        self.assertLess(result[0], 0.)
+        result = dock.command((-.20, 0., 0.), self.feedback(), 26, 2.6, config, True, True, 0.)
         self.assertEqual(result, (0., 0., 0., 'charging_dock_search_limit'))
         self.assertEqual(dock.command((0., 0., 0.), self.feedback(), 26, 2.6,
                          config, True, True, 0.)[3], 'charging_dock_search_limit', '故障必须锁定')

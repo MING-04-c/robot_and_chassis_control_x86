@@ -1,0 +1,6 @@
+# Named arm joints and target angles in radians.
+string[6] joint_names
+float64[6] positions
+---
+bool success
+string message

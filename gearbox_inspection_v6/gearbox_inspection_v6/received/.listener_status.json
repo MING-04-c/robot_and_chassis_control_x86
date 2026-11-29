@@ -1,0 +1,37 @@
+{
+  "updated_at": "2026-11-24T10:07:05.889944+00:00",
+  "channels": {
+    "hk": {
+      "state": "reconnecting",
+      "count": 0,
+      "error": "[Errno 113] 没有到主机的路由"
+    },
+    "rgbd": {
+      "state": "listening",
+      "count": 0,
+      "endpoint": "0.0.0.0:9030"
+    },
+    "control": {
+      "state": "reconnecting",
+      "count": 0,
+      "error": "[Errno 113] 没有到主机的路由"
+    },
+    "detection": {
+      "state": "waiting_result",
+      "count": 0
+    }
+  },
+  "robot_status": null,
+  "heartbeat": {
+    "state": "timed_out",
+    "connected": false,
+    "monitored": true,
+    "age_seconds": null,
+    "timeout_seconds": 10.0,
+    "enabled": true,
+    "session_id": "9eab99766c764ca1931c489903c32259",
+    "server_id": null,
+    "intervention_required": true,
+    "sequence": 22
+  }
+}

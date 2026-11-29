@@ -1,0 +1,19 @@
+{"time": "2026-11-24T14:17:26+08:00", "message": "任务创建", "fields": {"gearbox_model": "FL200", "standard_um": {"minimum": 120.0, "maximum": 130.0}}}
+{"time": "2026-11-24T14:17:26+08:00", "message": "生产配置已保存：型号=FL200，膜厚标准={'minimum': 120.0, 'maximum': 130.0}", "fields": {}}
+{"time": "2026-11-24T14:17:26+08:00", "message": "发送机器人请求：start，message_id=a6e83c2ffc9d4455a03c507fa6f3843e", "fields": {}}
+{"time": "2026-11-24T14:17:35+08:00", "message": "start 通信失败：[Errno 113] 没有到主机的路由。请先查询状态，避免重复发送新命令。", "fields": {}}
+{"time": "2026-11-24T14:18:43+08:00", "message": "已切换漏装模型：/media/abc/D6A0A29CA0A2831B/visual-inspection/test/inspection_system/models/best.pt。下次检测时验证并加载。", "fields": {}}
+{"time": "2026-11-24T14:18:59+08:00", "message": "已切换漏喷模型：/media/abc/D6A0A29CA0A2831B/visual-inspection/test-seg/yoloseg-test1/models/best.pt。下次漏喷检测时验证并加载。", "fields": {}}
+{"time": "2026-11-24T14:21:30+08:00", "message": "图像入档", "fields": {"key": "face1", "sha256": "38b2db6777d3ba5497a496a8c0cf2ec0c1320f32c0bc16d949684326a8076867"}}
+{"time": "2026-11-24T14:21:30+08:00", "message": "已人工导入第一面 · 海康漏喷原图：/media/abc/D6A0A29CA0A2831B/visual-inspection/test/yolo-test3/images/train/yolo-114.png", "fields": {}}
+{"time": "2026-11-24T14:22:26+08:00", "message": "图像入档", "fields": {"key": "face1", "sha256": "ec2d739897152a8395cc201a918965c968ff5c2d1998eb0af7cea030adfb8aa4"}}
+{"time": "2026-11-24T14:22:26+08:00", "message": "已人工导入第一面 · 海康漏喷原图：/media/abc/D6A0A29CA0A2831B/visual-inspection/test-seg/yoloseg-test1/original_images/seg-76.jpg", "fields": {}}
+{"time": "2026-11-24T14:23:04+08:00", "message": "图像入档", "fields": {"key": "face2", "sha256": "38b2db6777d3ba5497a496a8c0cf2ec0c1320f32c0bc16d949684326a8076867"}}
+{"time": "2026-11-24T14:23:04+08:00", "message": "已人工导入第二面 · 海康漏装原图：/media/abc/D6A0A29CA0A2831B/visual-inspection/test/yolo-test3/images/train/yolo-114.png", "fields": {}}
+{"time": "2026-11-24T14:23:13+08:00", "message": "开始漏装模型推理：/media/abc/D6A0A29CA0A2831B/visual-inspection/test/yolo-test3/images/train/yolo-114.png", "fields": {}}
+{"time": "2026-11-24T14:23:13+08:00", "message": "漏装检测出错：ModuleNotFoundError: No module named 'ultralytics'", "fields": {}}
+{"time": "2026-11-24T14:23:40+08:00", "message": "开始漏喷模型推理：/media/abc/D6A0A29CA0A2831B/visual-inspection/test-seg/yoloseg-test1/original_images/seg-76.jpg", "fields": {}}
+{"time": "2026-11-24T14:23:40+08:00", "message": "漏喷检测出错：ModuleNotFoundError: No module named 'ultralytics'", "fields": {}}
+{"time": "2026-11-24T14:24:00+08:00", "message": "开始漏装模型推理：/media/abc/D6A0A29CA0A2831B/visual-inspection/test/yolo-test3/images/train/yolo-114.png", "fields": {}}
+{"time": "2026-11-24T14:24:00+08:00", "message": "漏装检测出错：ModuleNotFoundError: No module named 'ultralytics'", "fields": {}}
+{"time": "2026-11-24T14:28:46+08:00", "message": "任务归档", "fields": {"status": "未完成", "verdict": "未判定"}}

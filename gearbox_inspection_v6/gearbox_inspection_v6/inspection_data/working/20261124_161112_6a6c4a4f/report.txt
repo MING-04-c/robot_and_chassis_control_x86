@@ -1,0 +1,24 @@
+变速箱检测报告
+检测编号：20261124_161112_6a6c4a4f
+变速箱型号：FL200
+开始时间：2026-11-24T16:11:12+08:00
+结束时间：2026-11-24T16:15:02+08:00
+任务状态：未完成
+综合判定：未判定
+膜厚标准（μm）：{"minimum": 120.0, "maximum": 130.0}
+
+检测结果：
+part：{"gearbox_model": "FL200", "inspection_id": "20261124_161112_6a6c4a4f", "time": "2026-11-24 16:14:20", "mode": "真实模型（仅零件漏装）", "model_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/test/inspection_system/models/best.pt", "rgb_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/test/yolo-test3/images/train/yolo-113.png", "second_face_rgb_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/test/yolo-test3/images/train/yolo-113.png", "result_image_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/system/gearbox_inspection_v6_麒麟试运行版/gearbox_inspection_v6/inspection_outputs/20261124_161420_777886/part_detection_result.jpg", "device": "cpu", "imgsz": 1024, "conf": 0.35, "iou": 0.5, "model_names": {"0": "小零件", "1": "竖杆", "2": "线束"}, "detected_counts": {"2": 1, "0": 1, "1": 1}, "expected_counts": {"0": {"name": "小零件", "count": 1}, "1": {"name": "竖杆", "count": 1}, "2": {"name": "线束", "count": 1}}, "part_state": "合格", "part_detail": "小零件 1/1；竖杆 1/1；线束 1/1", "discrepancies": [], "paint_state": "未接入", "thickness_state": "未接入", "overall_state": "未判定"}
+paint：{"gearbox_model": "FL200", "inspection_id": "20261124_161112_6a6c4a4f", "time": "2026-11-24 16:14:22", "mode": "真实模型（仅漆面漏喷 YOLOv8-seg）", "model_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/test-seg/yoloseg-test1/models/best.pt", "rgb_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/test-seg/yoloseg-test1/original_images/seg-76.jpg", "first_face_rgb_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/test-seg/yoloseg-test1/original_images/seg-76.jpg", "result_image_path": "/media/abc/D6A0A29CA0A2831B/visual-inspection/system/gearbox_inspection_v6_麒麟试运行版/gearbox_inspection_v6/inspection_outputs/20261124_161422_244590/paint_detection_result.jpg", "device": "cpu", "task": "segment", "imgsz": 640, "conf": 0.35, "iou": 0.5, "model_names": {"0": "missing"}, "detected_counts": {"0": 3}, "detection_count": 3, "mask_count": 3, "detections": [{"class_id": 0, "class_name": "missing", "confidence": 0.8627921342849731}, {"class_id": 0, "class_name": "missing", "confidence": 0.8326106667518616}, {"class_id": 0, "class_name": "missing", "confidence": 0.47197750210762024}], "max_confidence": 0.8627921342849731, "paint_state": "异常", "paint_detail": "检出3处疑似漏喷区域（missing 3处，最高置信度 0.86），需复核", "part_state": "未在本次任务运行", "thickness_state": "未接入", "overall_state": "未判定", "warning": "模型仅训练 missing 类别；无检测不等于整机合格，结果需结合现场验证和人工复核。"}
+
+图像清单：
+face1：images/face1.jpg SHA256=ec2d739897152a8395cc201a918965c968ff5c2d1998eb0af7cea030adfb8aa4
+depth_rgb：images/depth_rgb.png SHA256=32ebcc63c88f60b382e6bd561a2c566c50bdcf6d200d88a4f6d661697967c18b
+depth_raw：images/depth_raw.png SHA256=f7bcb93919731d374fdd2d6548e43aa65f4394d84b1f0ed2fa008485641b9f5a
+face2：images/face2.png SHA256=85d926a4ddbe27f7f220690db256378fb7148108e54c19ccc70f685de7db21a0
+part_result：images/part_result.jpg SHA256=a3b39674b2950baf32bf513ffa09395033bd6cff8aad1dbcaab05cf46bb8d0ae
+paint_result：images/paint_result.jpg SHA256=d7214da3775d536c21cf19ff2106bb7d0abeec99458689de3a1beea411e2915f
+
+结果文件清单：
+part_record：outputs/part_detection_record.json SHA256=fcb4dcff77f883840b187681b2ee1cac9429a60c25ebb7dbd3a470571e989d5c
+paint_record：outputs/paint_detection_record.json SHA256=d0163c3c4bf6f82222037cfaf2293ea1f0828e63bd950857abac5785137ffb82

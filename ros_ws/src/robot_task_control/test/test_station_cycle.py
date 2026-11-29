@@ -9,8 +9,9 @@ import pytest
 import yaml
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
+from sensor_msgs.msg import JointState
 
-from eli_cs_robot_moveit_config.joint_postures import load_postures
+from eli_cs_robot_moveit_config.joint_postures import JOINTS, load_postures
 from robot_task_control.camera_detection_oline import CameraDetectionOline
 from robot_task_control.camera_detection_task import CameraDetectionTask
 from robot_task_control.oline_config import load_oline_config
@@ -27,6 +28,143 @@ def recipe(tmp_path):
     return config, path
 
 
+def test_fault_return_waits_for_operator_and_starts_only_chassis_steps():
+    node = SimpleNamespace(
+        active=False, failed=True, capture_only=False, recovery_state='idle',
+        recovery_home_step=dict(action='line_follow', route_segment='recover_home'), station_route_reached=True,
+        recovery_arm_stowed=Mock(return_value=False),
+        recovery_safety_clear=Mock(return_value=True), wheel_feedback_stopped=Mock(return_value=True),
+        motion_stop_pending=Mock(return_value=False), camera_detection_status=None, posture_status=None,
+        recovery_travel=[0.]*6, stationary_arm_positions=Mock(return_value=None),
+        generation=0, reset_device_checks=Mock(),
+    )
+    node.arm_matches = WorkflowController.arm_matches
+    node.recovery_return_plan = lambda: WorkflowController.recovery_return_plan(node)
+    node.recovery_return_status = lambda: WorkflowController.recovery_return_status(node)
+    node.recovery_motion_ready = lambda: WorkflowController.recovery_motion_ready(node)
+    assert node.recovery_return_status()['state'] == 'waiting'
+    assert not WorkflowController.on_recover_home_request(node, None, Trigger.Response()).success
+    node.stationary_arm_positions.return_value = node.recovery_travel
+    assert node.recovery_return_status()['available']
+    assert not node.active
+    assert WorkflowController.on_recover_home_request(node, None, Trigger.Response()).success
+    assert node.active and node.recovery_state == 'running'
+    assert [step['action'] for step in node.steps] == ['line_follow', 'wait_chassis_stopped']
+    assert not WorkflowController.on_recover_home_request(node, None, Trigger.Response()).success
+    node.recovery_safety_clear.return_value = False
+    node.fail_workflow = Mock()
+    WorkflowController.advance(node)
+    node.fail_workflow.assert_called_once()
+
+
+@pytest.mark.parametrize('role, station', [('middle_detect', 'middle'), ('terminal_photo', 'terminal')])
+def test_stop_during_known_retract_can_request_fold_then_dock(tmp_path, role, station):
+    _, path = recipe(tmp_path)
+    steps = WorkflowController.load_workflow(path)['steps']
+    camera = next(i for i, step in enumerate(steps) if step.get('station_role') == role)
+    failed_step = camera+3
+    assert steps[failed_step]['return_joint_waypoint'] == station+'.waypoint_1'
+    known = {
+        station+'.waypoint_1': [.1]*6, station+'.waypoint_2': [.2]*6,
+        station+'.waypoint_3': [.3]*6, station+'.photo': [.4]*6,
+    }
+    node = SimpleNamespace(
+        active=False, failed=True, capture_only=False, recovery_state='idle',
+        recovery_home_step=dict(action='line_follow', route_segment='recover_home'), station_route_reached=True,
+        recovery_safety_clear=Mock(return_value=True), wheel_feedback_stopped=Mock(return_value=True),
+        motion_stop_pending=Mock(return_value=False), camera_detection_status=None, posture_status=None,
+        camera_detection_status_time=monotonic(),
+        recovery_travel=[0.]*6, stationary_arm_positions=Mock(return_value=[.25]*6),
+        arm_waypoint_joints=known, arm_matches=WorkflowController.arm_matches,
+        steps=steps, step_index=failed_step, generation=0, reset_device_checks=Mock(),
+        fail_workflow=Mock(), mux_enable_client=Mock(), request_bool=Mock(),
+    )
+    node.current_step = lambda: node.steps[node.step_index]
+    node.recovery_return_plan = lambda: WorkflowController.recovery_return_plan(node)
+    node.recovery_motion_ready = lambda: WorkflowController.recovery_motion_ready(node)
+    node.recovery_arm_stowed = lambda: WorkflowController.recovery_arm_stowed(node)
+    node.stationary_arm_positions.return_value = [.2]*6
+    node.station_route_reached = False
+    assert not WorkflowController.recovery_return_status(node)['available']
+    node.station_route_reached = True
+    node.stationary_arm_positions.return_value = [.25]*6
+    assert not WorkflowController.recovery_return_status(node)['available']
+    node.stationary_arm_positions.return_value = [.2]*6
+    assert WorkflowController.recovery_return_status(node)['retracting']
+    assert WorkflowController.recovery_return_status(node)['available']
+    assert not node.active
+    node.step_index = camera
+    node.stationary_arm_positions.return_value = [.4]*6
+    assert WorkflowController.recovery_return_status(node)['available']
+    node.step_index = failed_step
+    node.stationary_arm_positions.return_value = [.2]*6
+    assert WorkflowController.on_recover_home_request(node, None, Trigger.Response()).success
+    assert node.steps[0]['return_joint_waypoint'] == station+'.waypoint_1'
+    assert node.steps[node.recovery_retract_count-1]['posture'] == 'travel_direct'
+    assert node.steps[node.recovery_retract_count]['route_segment'] == 'recover_home'
+    assert not node.recovery_motion_ready()
+    assert node.request_bool.call_args.args[1] is False
+    assert node.phase == 'recovery_lock_pending'
+    node.wheel_feedback_stopped.return_value = False
+    assert not node.recovery_motion_ready()
+    node.fail_workflow.assert_called_once()
+    node.fail_workflow.reset_mock()
+    node.step_index = node.recovery_retract_count
+    assert not node.recovery_motion_ready()
+    node.fail_workflow.assert_called_once()
+    node.stationary_arm_positions.return_value = node.recovery_travel
+    assert node.recovery_motion_ready()
+
+
+def test_recovery_arm_confirmation_needs_fresh_stationary_joint_feedback():
+    message = JointState(name=JOINTS, position=[0.]*6, velocity=[0.]*6)
+    message.header.stamp.sec = 1
+    node = SimpleNamespace(
+        recovery_joint_state=message, recovery_joint_received=monotonic(),
+        recovery_travel=[0.]*6, get_clock=lambda: SimpleNamespace(
+            now=lambda: SimpleNamespace(nanoseconds=1_100_000_000)),
+        arm_matches=WorkflowController.arm_matches,
+    )
+    node.stationary_arm_positions = lambda: WorkflowController.stationary_arm_positions(node)
+    assert WorkflowController.recovery_arm_stowed(node)
+    message.velocity = [0.]*5
+    assert not WorkflowController.recovery_arm_stowed(node)
+    message.velocity = [0.]*6
+    message.position = [.02]+[0.]*5
+    assert not WorkflowController.recovery_arm_stowed(node)
+    message.position = [0.]*6
+    message.header.stamp.sec = 0
+    assert not WorkflowController.recovery_arm_stowed(node)
+
+
+def test_retract_sends_recorded_joints_and_checks_actual_arrival():
+    key = 'middle.waypoint_1'
+    outbound = {'record_joint_waypoint': key}
+    inbound = {'return_joint_waypoint': key, 'control_mode': 'moveit'}
+    angles = [.1, -.2, .3, -.4, .5, -.6]
+    node = SimpleNamespace(
+        arm_waypoint_arrival=9.5, arm_waypoint_joints={}, stationary_arm_positions=Mock(),
+        current_step=lambda: inbound, pending_arm_skip=False, arm_joint_client=Mock(),
+        on_arm_response=Mock(), add_callback=Mock(), target_publisher=Mock(),
+        deadline_ns=1_000_000_000, step_index=3, get_logger=Mock(), fail_workflow=Mock(),
+    )
+    node.stationary_arm_positions.return_value = None
+    assert not WorkflowController.confirm_arm_waypoint(node, outbound, 1_000_000_000)
+    assert node.arm_waypoint_joints == {}
+    node.stationary_arm_positions.return_value = angles
+    assert WorkflowController.confirm_arm_waypoint(node, outbound, 1_000_000_000)
+    node.stationary_arm_positions.assert_called_with(received_after=9.5)
+    WorkflowController.arm_mode_ready(node)
+    assert node.phase == 'arm_pending'
+    request = node.arm_joint_client.call_async.call_args.args[0]
+    assert list(request.joint_names) == JOINTS and list(request.positions) == angles
+    node.target_publisher.publish.assert_not_called()
+    assert WorkflowController.confirm_arm_waypoint(node, inbound, 1_000_000_000)
+    node.stationary_arm_positions.return_value = [0.]*6
+    assert not WorkflowController.confirm_arm_waypoint(node, inbound, 4_000_000_000)
+    node.fail_workflow.assert_called_once()
+
+
 def test_station_sequence_and_ordinary_online_recipe(tmp_path):
     config, path = recipe(tmp_path)
     normal = load_oline_config(ROOT/'config/robot_task_oline.yaml')
@@ -41,6 +179,9 @@ def test_station_sequence_and_ordinary_online_recipe(tmp_path):
         assert steps[camera-3]['name'] == 'to_camera_waypoint_2'
         assert steps[camera+2]['name'] == 'return_camera_waypoint_2'
         assert steps[camera-3]['target_pose'] == steps[camera+2]['target_pose']
+        station = 'middle' if role == 'middle_detect' else 'terminal'
+        assert steps[camera+2]['return_joint_waypoint'] == (
+            steps[camera-3]['record_joint_waypoint']) == station+'.waypoint_2'
         assert steps[camera+2]['target_pose']['position'] == [0., .565, .575]
         assert steps[camera+2]['target_pose']['orientation'] == [-155., 0., -5.]
     assert [s.get('route_segment') for s in steps if s['action'] == 'line_follow'] == [
@@ -59,6 +200,7 @@ def test_pose_changes_only_affect_the_selected_station():
     config = load_oline_config(ROOT/'config/robot_task_oline.yaml')
     settings = yaml.safe_load((ROOT/'config/robot_task_station_cycle.yaml').read_text())['station_poses']
     settings['terminal']['waypoint_1']['position'][0] = -.4
+    settings['terminal']['waypoint_1']['orientation'][2] = 38.
     settings['terminal']['transition_2'][2] = 179.
     station_cycle_config(config, settings)
     steps = config['workflow']['steps']
@@ -66,6 +208,8 @@ def test_pose_changes_only_affect_the_selected_station():
     assert config['station_joint_postures']['middle_transition_2'][2] == 180.
     assert [s['target_pose']['position'][0] for s in steps if s.get('name') == 'to_camera_via'] == [-.435, -.4, -.435]
     assert [s['target_pose']['position'][0] for s in steps if s.get('name') == 'return_camera_via'] == [-.435, -.4, -.435]
+    assert [s['target_pose']['orientation'][2] for s in steps
+            if s.get('return_joint_waypoint') == 'terminal.waypoint_1'] == [38.]
 
 
 def test_additional_waypoints_run_in_number_order_and_retract_in_reverse(tmp_path):
@@ -87,6 +231,9 @@ def test_additional_waypoints_run_in_number_order_and_retract_in_reverse(tmp_pat
         'return_camera_waypoint_2', 'return_camera_via']
     assert steps[camera-2]['target_pose'] == steps[camera+1]['target_pose']
     assert steps[camera-3]['target_pose'] == steps[camera+2]['target_pose']
+    outbound_keys = [step['record_joint_waypoint'] for step in steps[camera-5:camera-1]]
+    assert outbound_keys == [f'terminal.waypoint_{number}' for number in range(1, 5)]
+    assert [step['return_joint_waypoint'] for step in steps[camera+1:camera+5]] == outbound_keys[::-1]
     assert not any('middle_waypoint_4' in s.get('name', '') for s in steps)
     del settings['terminal']['waypoint_3']
     original = load_oline_config(ROOT/'config/robot_task_oline.yaml')

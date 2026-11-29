@@ -32,7 +32,7 @@ line_follow_controller:
     dock_departure_timeout: 25.0      # s，含暂停时间；连续3帧不充电后恢复正常循迹
     charging_mode: false             # 显式开启倒车充电模式；普通倒车仍按横线完成
     charging_status_layout: byte_flags # 实车SDK使用dock_charging/manual_charging字段
-    charging_search_distance: 0.10    # 横线到位后搜索充电最多10cm，并受原起点围栏约束
+    charging_search_distance: 0.20    # 确认横线后沿里程计低速搜索充电，最多20cm
     reverse_mode: recorded_route # 默认倒车跟踪前进里程计路线，camera仅保留旧测试模式
     record_route: true
     standard_visual_loss_timeout: 5.0 # replay中段短暂丢线最多续行5秒；相机/里程计过期仍立即停

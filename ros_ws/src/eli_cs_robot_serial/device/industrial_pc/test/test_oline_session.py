@@ -77,6 +77,19 @@ def test_camera_error_and_waiting_state_are_exported():
     assert normal['state'] == 'waiting' and not abnormal['has_fault']
 
 
+@pytest.mark.parametrize('failed', [False, True])
+def test_go_home_uses_task_recovery_service_after_failure(tmp_path, failed):
+    bridge = MagicMock()
+    bridge.command_dir, bridge.pending_controls = tmp_path, {}
+    bridge.oline_mode = True
+    bridge.robot_status.return_value = {'task': {'fresh': True, 'data': {'failed': failed}}}
+    payload = dict(schema='paint_robot_task_request_v1', message_id='home', action='go_home')
+    assert IndustrialPC.handle_command(bridge, {}, {'payload_sha256': 'test'}, payload)
+    expected, other = (bridge.recover_home, bridge.go_home) if failed else (bridge.go_home, bridge.recover_home)
+    expected.call_async.assert_called_once()
+    other.call_async.assert_not_called()
+
+
 def test_second_face_result_releases_only_its_saved_terminal_batch(tmp_path):
     bridge = MagicMock()
     bridge.command_dir, bridge.pending_controls = tmp_path, {}

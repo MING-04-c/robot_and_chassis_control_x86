@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""麒麟本机任务控制页面；同进程运行收图、状态监听与 HTTP 页面。"""
+"""麒麟任务控制页和 AGV 本机监控页。"""
+from datetime import datetime, timezone
 import errno
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,11 +13,40 @@ import webbrowser
 
 from industrial_pc_protocol import decode, validate_result
 from listen_robot import RobotListener
-from robot_tcp_common import configuration, parser, request
+from robot_tcp_common import configuration, parser, request, status
 from send_points import prepare_result
 
 PAGE = Path(__file__).with_name('control_page.html')
 ACTIONS = {'start', 'detect', 'go_home', 'stop', 'return_station'}
+AGV_ACTIONS = {'stop', 'go_home'}
+
+
+class AGVStatusListener:
+    def __init__(self, config):
+        self.config = config
+        self.stop = threading.Event()
+        self.state = {'channels': {'control': {'state': 'connecting'}}}
+
+    def snapshot(self):
+        return self.state
+
+    def run(self):
+        while not self.stop.is_set():
+            try:
+                reply = status(self.config)
+                robot = reply.get('robot_status')
+                if reply.get('ok') is not True or not isinstance(robot, dict):
+                    raise ValueError(reply.get('reason') or '机器人未提供状态')
+                channel = {'state': 'connected'}
+            except (OSError, EOFError, ValueError) as error:
+                robot = None
+                channel = {'state': 'reconnecting', 'error': str(error)}
+            self.state = {
+                'updated_at': datetime.now(timezone.utc).isoformat(),
+                'channels': {'control': channel},
+                'robot_status': robot,
+            }
+            self.stop.wait(self.config['status_interval'])
 
 
 class ControlHTTPServer(ThreadingHTTPServer):
@@ -54,7 +84,7 @@ def prepare_coordinate_result(points, capture_manifest_sha256):
     return payload
 
 
-def make_handler(listener, config, token):
+def make_handler(listener, config, token, *, agv_only=False):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             pass
@@ -87,6 +117,8 @@ def make_handler(listener, config, token):
         def do_POST(self):
             if self.path not in ('/api/action', '/api/points', '/api/coordinates'):
                 return self.send_json(404, {'error': '接口不存在'})
+            if agv_only and self.path != '/api/action':
+                return self.send_json(404, {'error': 'AGV 本机页面未开放此接口'})
             origin = self.headers.get('Origin')
             expected = 'http://127.0.0.1:%d' % self.server.server_port
             if self.headers.get('X-Control-Token') != token or (origin and origin != expected):
@@ -99,7 +131,8 @@ def make_handler(listener, config, token):
                 if not isinstance(body, dict):
                     raise ValueError('请求必须为 JSON 对象')
                 if self.path == '/api/action':
-                    if set(body) != {'action'} or body['action'] not in ACTIONS:
+                    actions = AGV_ACTIONS if agv_only else ACTIONS
+                    if set(body) != {'action'} or body['action'] not in actions:
                         raise ValueError('不支持的任务动作')
                     payload = {'schema': 'paint_robot_task_request_v1',
                                'message_id': uuid4().hex, 'action': body['action']}
@@ -137,17 +170,28 @@ def make_handler(listener, config, token):
 
 def main():
     cli = parser(__doc__)
-    cli.add_argument('--port', type=int, default=8765, help='本机页面端口，默认 8765')
+    cli.add_argument('--agv', action='store_true', help='AGV 本机监控、中止任务和返回充电')
+    cli.add_argument('--port', type=int, help='本机页面端口，麒麟默认 8765，AGV 默认 8766')
     cli.add_argument('--no-browser', action='store_true', help='不自动打开浏览器')
     args = cli.parse_args()
+    if args.port is None:
+        args.port = 8766 if args.agv else 8765
     if not 1 <= args.port <= 65535:
         cli.error('端口必须为 1～65535')
+    if args.agv and args.host is None:
+        args.host = '127.0.0.1'
     config = configuration(args)
-    listener = RobotListener(config)
+    listener = AGVStatusListener(config) if args.agv else RobotListener(config)
     token = secrets.token_urlsafe(32)
-    page = PAGE.read_text(encoding='utf-8').replace('__CONTROL_TOKEN__', token)
-    # 页面文件保持静态；每次启动生成新令牌，仅送到本机浏览器。
-    class PageHandler(make_handler(listener, config, token)):
+    page = (PAGE.read_text(encoding='utf-8').replace('__CONTROL_TOKEN__', token)
+            .replace('__AGV_MODE__', 'true' if args.agv else 'false'))
+
+    def close_listener():
+        listener.stop.set()
+        if not args.agv:
+            listener.server.close()
+
+    class PageHandler(make_handler(listener, config, token, agv_only=args.agv)):
         def do_GET(self):
             if self.path == '/':
                 body = page.encode('utf-8')
@@ -163,8 +207,7 @@ def main():
         server = ControlHTTPServer(('127.0.0.1', args.port), PageHandler)
     except OSError as error:
         # HTTP端口创建失败时，RobotListener 已经打开了深度相机监听端口，必须同步关闭。
-        listener.stop.set()
-        listener.server.close()
+        close_listener()
         if getattr(error, 'errno', None) == errno.EADDRINUSE:
             raise SystemExit(
                 '页面端口 %d 已被占用。若旧页面仍在运行，请先关闭旧页面；'
@@ -173,7 +216,7 @@ def main():
     thread = threading.Thread(target=listener.run, daemon=True)
     thread.start()
     url = 'http://127.0.0.1:%d/' % args.port
-    print('麒麟控制页面：'+url, flush=True)
+    print(('AGV 本机监控' if args.agv else '麒麟控制页面')+'：'+url, flush=True)
     if not args.no_browser:
         webbrowser.open(url)
     def request_exit(_signum, _frame):
@@ -187,8 +230,7 @@ def main():
     finally:
         signal.signal(signal.SIGTERM, previous_term)
         server.server_close()
-        listener.stop.set()
-        listener.server.close()
+        close_listener()
         thread.join(timeout=3)
         print('页面已退出，端口 %d 已释放' % args.port, flush=True)
 

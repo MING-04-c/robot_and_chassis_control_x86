@@ -22,12 +22,21 @@
   .status { color: var(--green); display: inline-flex; align-items: center; gap: 8px; }
   .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
   .attention { color: var(--amber); }
-  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 24px; }
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
   .panel { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
   .reading { font-size: clamp(25px, 5vw, 44px); font-weight: 640; letter-spacing: -.05em; margin: 6px 0 0;
     font-variant-numeric: tabular-nums; }
   .reading small { font-size: .45em; color: var(--muted); letter-spacing: 0; margin-left: .35em; }
   .primary { color: var(--green); }
+  .capacity { margin-top: 24px; }
+  .capacity .reading { font-size: clamp(32px, 7vw, 58px); }
+  .capacity progress { display: block; width: 100%; height: 10px; margin-top: 8px;
+    border: 0; border-radius: 5px; overflow: hidden; appearance: none;
+    background: var(--border); accent-color: var(--green); }
+  .capacity progress::-webkit-progress-bar { background: var(--border); }
+  .capacity progress::-webkit-progress-value { background: var(--green); border-radius: 5px; }
+  .capacity progress::-moz-progress-bar { background: var(--green); border-radius: 5px; }
+  .capacity progress[hidden] { display: none; }
   .details { margin-top: 12px; display: flex; gap: 8px 20px; flex-wrap: wrap; }
   .control { margin-top: 24px; }
   .control p { margin-top: 4px; }
@@ -51,6 +60,15 @@
     <span id="link" class="status attention" role="status">等待 UPS 数据</span>
   </header>
 
+  <section class="panel capacity" aria-labelledby="capacity-title">
+    <div class="section-title">
+      <h2 id="capacity-title">电容余量</h2>
+      <span id="capacity-source" class="muted">等待 UPS 上报</span>
+    </div>
+    <p class="reading primary"><span id="soc">—</span><small id="soc-unit" hidden>%</small></p>
+    <progress id="capacity-level" max="100" aria-labelledby="capacity-title" hidden></progress>
+  </section>
+
   <section class="cards" aria-label="实时电源数据">
     <div class="panel"><h2>电容电压</h2><p class="reading primary"><span id="vcap">—</span><small>V</small></p></div>
     <div class="panel"><h2>输出电压</h2><p class="reading"><span id="vout">—</span><small>V</small></p></div>
@@ -58,17 +76,17 @@
     <div class="panel"><h2>输出电流</h2><p class="reading"><span id="iout">—</span><small>A</small></p></div>
   </section>
   <div class="details muted">
-    <span id="power">供电状态 —</span><span id="soc">电容余量 —</span><span id="registers">状态码 —</span>
+    <span id="power">供电状态 —</span><span id="registers">状态码 —</span>
   </div>
   <p id="error" class="notice" role="status" hidden></p>
 
   <section class="panel control" aria-labelledby="shutdown">
     <div>
-      <h2 id="shutdown">读取自动关机状态</h2>
+      <h2 id="shutdown">读取断电保护状态</h2>
       <p class="muted" id="rule">正在读取保护设置</p>
       <p class="notice" id="decision" role="status" hidden></p>
     </div>
-    <button id="toggle" type="button" disabled>开启自动关机</button>
+    <button id="toggle" type="button" disabled>开启断电保护</button>
   </section>
 
   <section class="panel trend" aria-labelledby="trend-title">
@@ -99,22 +117,31 @@
       element(id).textContent = t ? t[key].toFixed(3) : '—';
     }
     element('power').textContent = '供电状态 ' + supply;
-    element('soc').textContent = '电容余量 ' + (t ? t.soc + '%' : '—');
+    const remaining = t?.soc;
+    const hasRemaining = Number.isInteger(remaining) && remaining >= 0 && remaining <= 100;
+    element('soc').textContent = hasRemaining ? remaining : '—';
+    element('soc-unit').hidden = !hasRemaining;
+    element('capacity-source').textContent = hasRemaining ? 'UPS 实时上报' : '暂无电容余量数据';
+    const level = element('capacity-level');
+    level.hidden = !hasRemaining;
+    if (hasRemaining) level.value = remaining;
+    else level.removeAttribute('value');
     element('registers').textContent = t ? '状态码 ' + t.status + ' · 事件码 ' + t.fault : '状态码 —';
     element('error').textContent = error || state?.error || '';
     element('error').hidden = !element('error').textContent;
-    element('shutdown').textContent = !state ? '自动关机状态未知' : state.committed ? '正在执行关机' :
-      state.armed ? '自动关机已开启' : '自动关机已屏蔽';
-    element('rule').textContent = !state ? '等待监控服务响应' :
-      !state.armed && !state.can_enable ? '收到正常主电数据后可开启自动关机。' :
-      '同一有效异常连续 ' + state.confirm_seconds + ' 秒才确认；失联持续重试。';
+    element('shutdown').textContent = !state ? '断电保护状态未知' : state.committed ? '正在执行关机' :
+      state.armed ? '断电保护已开启' : '自动关机已屏蔽';
+    element('rule').textContent = !state ? '等待监控服务响应' : state.armed ?
+      '同一有效异常连续 ' + state.confirm_seconds + ' 秒后触发关机。UPS 失联时持续重试。' :
+      state.can_enable ? '当前已屏蔽自动关机。可在此恢复断电保护。' :
+      '当前已屏蔽自动关机。等待主电数据正常后可恢复保护。';
     const decision = element('decision');
     decision.hidden = !state?.reason;
     decision.textContent = state?.reason ? state.reason + ' · 已持续 ' +
       state.confirm_elapsed.toFixed(1) + ' / ' + state.confirm_seconds + ' 秒' : '';
     const toggle = element('toggle');
     toggle.dataset.active = Boolean(state?.armed);
-    toggle.textContent = state?.armed ? '屏蔽自动关机' : '开启自动关机';
+    toggle.textContent = state?.armed ? '屏蔽自动关机' : '开启断电保护';
     toggle.disabled = busy || !state || state.committed || (!state.armed && !state.can_enable);
   }
 

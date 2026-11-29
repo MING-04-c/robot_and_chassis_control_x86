@@ -8,13 +8,14 @@
     :root{font-family:system-ui,"Noto Sans CJK SC",sans-serif;color:#e9edf5;background:#0c1119;--panel:#171f2b;--panel2:#111923;--line:#303c4e;--muted:#9eacc0;--blue:#4a78e8;--green:#53d3aa;--yellow:#f1c75b;--red:#ff8b91}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 10% 0,#182940 0,transparent 32%),#0c1119}main{max-width:1440px;margin:auto;padding:24px 20px 60px}header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}h1{font-size:24px;margin:0}.sub{color:var(--muted);font-size:13px;line-height:1.6}.status-row{display:flex;gap:8px;flex-wrap:wrap}.pill{border:1px solid #465268;border-radius:30px;background:#263141;padding:7px 12px;font-size:13px}.ok{background:#123d34;border-color:#246d5c;color:#8be9ca}.warn{background:#473b18;border-color:#756225;color:#ffe192}.bad{background:#4b252a;border-color:#77373e;color:#ffb1b5}.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px;margin-top:20px}.card{grid-column:span 4;background:linear-gradient(150deg,#192331,#151c27);border:1px solid var(--line);border-radius:16px;padding:19px;min-width:0}.span-3{grid-column:span 3}.span-5{grid-column:span 5}.span-8{grid-column:span 8}.wide{grid-column:1/-1}.card h2{display:flex;justify-content:space-between;align-items:center;margin:0 0 15px;font-size:17px}.card h2 small{font-weight:400}.phase{font-size:28px;font-weight:750;margin-bottom:12px;word-break:break-word}.meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.metric{background:var(--panel2);border:1px solid #2d3a4e;border-radius:10px;padding:12px;min-width:0;min-height:70px}.metric label{display:block;color:#9dafc8;font-size:12px;margin-bottom:6px}.metric span{display:block;overflow-wrap:anywhere;font-size:16px;line-height:1.35}.good-text{color:var(--green)}.warn-text{color:var(--yellow)}.bad-text{color:var(--red)}.controls{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}button{border:0;border-radius:10px;padding:13px;color:white;background:var(--blue);font:inherit;font-weight:650;cursor:pointer}button:hover{filter:brightness(1.12)}button:disabled{opacity:.38;cursor:not-allowed}.danger{background:#b9464c}.secondary{background:#3c4b60}input{background:#0d141e;border:1px solid #506076;color:white;padding:12px;border-radius:9px;width:100%;font:inherit}.file-row{display:flex;gap:9px}.file-row button{white-space:nowrap}.channel-list,.fault-list,.result-list{display:flex;flex-direction:column;gap:9px}.row{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;background:var(--panel2);border:1px solid #2d3a4e;border-radius:10px;padding:12px 13px;min-height:66px}.row-main{min-width:0}.row-title{font-weight:700;font-size:14px}.row-detail{color:#aebbd0;font-size:13px;line-height:1.45;margin-top:5px;overflow-wrap:anywhere}.dot{width:9px;height:9px;border-radius:50%;background:#69778c;display:inline-block;margin-right:7px}.dot.ok{background:var(--green);border:0}.dot.warn{background:var(--yellow);border:0}.dot.bad{background:var(--red);border:0}.badge{font-size:12px;border-radius:15px;padding:5px 9px;background:#2b3950;white-space:nowrap}.result-list .badge{font-size:13px;font-weight:700}.empty{color:var(--muted);font-size:13px;padding:10px 0}.chat{display:flex;flex-direction:column;gap:8px;max-height:260px;overflow:auto}.bubble{padding:10px 12px;border-radius:11px;background:#283548;white-space:pre-wrap;word-break:break-word;font-size:13px}.bubble.me{align-self:flex-end;background:#28518e}.bubble.err{background:#633038}.fault-banner{margin-top:12px;padding:10px 12px;border-radius:9px;background:#40252a;color:#ffc1c4}.hidden{display:none}.hint{margin:11px 0 0;color:var(--muted);font-size:12px;line-height:1.6}.coordinate-toolbar{display:flex;justify-content:space-between;gap:10px;margin-bottom:10px}.coordinate-actions{display:flex;gap:9px}.coordinate-head,.coordinate-row{display:grid;grid-template-columns:40px minmax(130px,1.2fr) repeat(3,minmax(100px,1fr)) 72px;gap:9px;align-items:center}.coordinate-head{padding:0 10px 7px;color:var(--muted);font-size:12px}.coordinate-list{display:flex;flex-direction:column;gap:8px}.coordinate-row{background:var(--panel2);border:1px solid #2d3a4e;border-radius:10px;padding:9px}.coordinate-row input{padding:10px}.coordinate-row input[type=checkbox]{width:18px;height:18px;justify-self:center;accent-color:var(--blue)}.coordinate-row button{padding:10px;background:#633038}.unit-note{color:var(--green);font-weight:650}@media(max-width:1050px){.card,.span-3,.span-5{grid-column:span 6}.span-8{grid-column:1/-1}}@media(max-width:700px){main{padding:18px 12px 40px}.card,.span-3,.span-5,.span-8,.wide{grid-column:1/-1}.meta{grid-template-columns:1fr 1fr}.file-row{flex-direction:column}.phase{font-size:24px}.coordinate-toolbar{align-items:stretch;flex-direction:column}.coordinate-actions{display:grid;grid-template-columns:1fr 1fr}.coordinate-head{display:none}.coordinate-row{grid-template-columns:32px 1fr 1fr}.coordinate-row .coordinate-id{grid-column:2/4}.coordinate-row button{grid-column:3}.coordinate-row input{min-width:0}}
   </style>
   <style>
+    [hidden]{display:none!important}
     button[data-action="start"]:disabled{background:#3c4655;color:#aeb8c7;opacity:1;filter:none}
   </style>
 </head>
 <body>
 <main>
   <header>
-    <div><h1>机器人任务控制</h1><div class="sub">麒麟工控机 · 状态监控与任务操作</div></div>
+    <div><h1 id="pageTitle">机器人任务控制</h1><div id="pageSubtitle" class="sub">麒麟工控机 · 状态监控与任务操作</div></div>
     <div class="status-row"><span id="connection" class="pill bad">连接中</span><span id="heartbeat" class="pill warn">心跳等待</span><span id="updated" class="pill">尚未更新</span></div>
   </header>
 
@@ -87,7 +88,7 @@
       <div id="resultList" class="result-list"></div>
     </section>
 
-    <section class="card wide">
+    <section class="card wide" data-inspection-control>
       <h2>发送 XYZ 检测坐标 <small class="unit-note">单位：mm</small></h2>
       <div class="coordinate-toolbar">
         <div class="hint">勾选要发送的检测点；X向右、Y向下、Z向前，Z必须大于0。</div>
@@ -98,7 +99,7 @@
       <p class="hint">操作顺序：先点上方“检测”，等待状态进入“等待检测结果”，再填写并发送本轮XYZ坐标。坐标使用当前批次的相机光学坐标系，并自动绑定本轮照片清单。</p>
     </section>
 
-    <section class="card wide">
+    <section class="card wide" data-inspection-control>
       <h2>从结果文件发送检测点</h2>
       <div class="file-row"><input id="resultFile" placeholder="麒麟本机真实结果 JSON 文件的绝对路径" aria-label="检测结果文件路径"><button id="sendPoints">发送检测点</button></div>
       <p class="hint">仅在 WAIT_RESULT 阶段可发送。文件应对应页面显示的当前采集批次。</p>
@@ -112,6 +113,7 @@
 </main>
 <script>
 const TOKEN='__CONTROL_TOKEN__';
+const AGV_MODE=__AGV_MODE__;
 const $=id=>document.getElementById(id);
 let state=null,busy=false,lastPhase='',wasConnected=null,coordinateIndex=0,startPendingUntil=0;
 const names={
@@ -170,15 +172,20 @@ function render(s){
   const connected=channels.control?.state==='connected'&&!!s.robot_status;const c=$('connection');c.textContent=connected?'机器人通信正常':'机器人通信断开 / 重连中';c.className='pill '+(connected?'ok':'bad');
   const hb=s.heartbeat||{};const hbOk=hb.enabled&&['connected','active','ok'].includes(hb.state);const h=$('heartbeat');h.textContent=hb.intervention_required?'心跳需人工处理':hb.enabled?(hbOk?'心跳正常':'心跳 '+human(hb.state)):'心跳未启用';h.className='pill '+(hb.intervention_required?'bad':hbOk?'ok':'warn');
   txt('updated',s.updated_at?new Date(s.updated_at).toLocaleTimeString():'尚未更新');
-  const phase=d.oline_mode?d.state:(normal.phase||t.phase||'等待状态');txt('phase',human(phase));txt('workflow',human(normal.workflow||t.workflow));txt('step',(normal.step_index??t.step_index)==null?'—':`${(normal.step_index??t.step_index)+1} / ${normal.step_count??t.step_count??'?'}`);txt('action',human(normal.action||t.action));txt('overallState',human(normal.state||'unknown'),normal.state==='exception'?'bad-text':normal.state==='attention'?'warn-text':['running','completed','idle'].includes(normal.state)?'good-text':'');txt('cycles',d.completed_cycles);txt('waitSeconds',normal.wait_seconds_remaining==null?'—':Number(normal.wait_seconds_remaining).toFixed(1)+' 秒');
   const taskFresh=r.task?.fresh===true||fresh.task===true;txt('taskFresh',taskFresh?'数据新鲜':'数据过期',taskFresh?'good-text':'bad-text');
+  const recovery=taskFresh?t.return_recovery||{}:{};
+  let phase=d.oline_mode?d.state:(normal.phase||t.phase||'等待状态');
+  if(recovery.state==='running') phase=recovery.retracting?'正在收臂':'返回充电';
+  else if(recovery.state==='complete') phase='已确认充电';
+  else if(taskFresh&&t.failed===true) phase='任务已停止';
+  txt('phase',human(phase));txt('workflow',human(normal.workflow||t.workflow));txt('step',(normal.step_index??t.step_index)==null?'—':`${(normal.step_index??t.step_index)+1} / ${normal.step_count??t.step_count??'?'}`);txt('action',human(normal.action||t.action));txt('overallState',human(normal.state||'unknown'),normal.state==='exception'?'bad-text':normal.state==='attention'?'warn-text':['running','completed','idle'].includes(normal.state)?'good-text':'');txt('cycles',d.completed_cycles);txt('waitSeconds',normal.wait_seconds_remaining==null?'—':Number(normal.wait_seconds_remaining).toFixed(1)+' 秒');
   txt('chassisConnected',power.connected==null?'未知':power.connected?'正常':'断开',power.connected?'good-text':power.connected===false?'bad-text':'');txt('battery',power.battery_percent==null?'未知':power.battery_percent+'%',power.low_battery?'bad-text':'');const chargingText=power.charging===true?'充电中':power.charging===false?'未充电':human(power.charging_state);txt('chargingState',chargingText,power.charging?'good-text':'');txt('powerHealth',power.available===false?'无数据':power.connected===false?'通信异常':'正常',power.connected===false?'bad-text':'good-text');
   const lineState=normal.line_state||r.line_follow?.data?.state,lineDirection=normal.drive_direction||r.line_follow?.data?.drive_direction;txt('lineState',lineText(lineState,lineDirection),lineState==='disabled'?'':lineState&&lineState!=='unknown'?'good-text':'');
   const arm=normal.arm_state||r.arm_status?.data?.state,armActive=normal.arm_active??r.arm_status?.data?.active,safety=normal.safety_status||{};txt('armState',armText(arm,armActive),arm==='FAILED'?'bad-text':armActive===true?'warn-text':armActive===false||['IDLE','DONE','WAIT_READY','idle'].includes(arm)?'good-text':'');const safetyWarning=safety.latched===true||safety.inhibited===true;const safetyKnown=safety.available===true&&(safety.latched!==null||safety.inhibited!==null);txt('safetyState',safetyWarning?'有安全警告'+(safety.detail?'：'+safety.detail:''):safetyKnown?'无安全警告':'未知',safetyWarning?'bad-text':safetyKnown?'good-text':'');txt('robotHealth',safetyWarning||arm==='FAILED'?'存在异常':safetyKnown?'正常':'等待状态',safetyWarning||arm==='FAILED'?'bad-text':safetyKnown?'good-text':'');
   txt('cameraState',human(d.camera_state||d.state));txt('cameraFresh',fresh.camera_detection===false?'数据过期':ageText(r.camera_detection?.age_seconds??ages.camera_detection),fresh.camera_detection===false?'bad-text':'');
   const thickness=r.latest_thickness||{};const measurement=thickness.measurement||{};const tv=measurement.value;txt('thickness',thickness.available&&tv!=null?readingText(tv,measurement.unit):'暂无');
   renderChannels(channels);renderFaults(r,t);renderResults(r.detection_results);
-  document.querySelector('[data-action="return_station"]').hidden=d.station_return_enabled!==true;
+  document.querySelector('[data-action="return_station"]').hidden=AGV_MODE||d.station_return_enabled!==true;
   const stationHints={
     middle_detect:'中间站：测厚回拍照位后，点“第二面检测”前往终点。',
     terminal_photo:'终点站：到位自动拍海康图，图像确认保存后自动返回第一面拍照位。',
@@ -186,29 +193,57 @@ function render(s){
     mid_photo:'中途拍照站：点“检测”拍照，保存确认后自动前往终点。',
     auto_terminal:'终点检测站：自动拍照，等待本轮 XYZ。',
   };
-  txt('stationHint',d.station_return_enabled?(d.motion_wait_reason||stationHints[d.station_role]||''):'');
+  const recoveryHint=['waiting','running','complete','unavailable'].includes(recovery.state)?recovery.reason:'';
+  const retrying=d.state==='WAIT_RETRY';
+  const retryHint=retrying?[d.last_cycle_error,d.retry_wait_reason].filter(Boolean).join('。'):'';
+  txt('stationHint',recoveryHint||retryHint||(d.station_return_enabled?(d.motion_wait_reason||stationHints[d.station_role]||''):''));
   if(wasConnected!==null&&connected!==wasConnected)say(connected?'机器人通信已恢复':'机器人通信中断，页面正在自动重连',connected?'':'err');wasConnected=connected;
   if(phase&&phase!==lastPhase){say('机器人阶段：'+human(phase));lastPhase=phase}
   const taskActive=normal.active===true||t.active===true;
   document.querySelectorAll('[data-action]').forEach(b=>{
     const a=b.dataset.action, waiting=['WAIT_DETECT','WAIT_NEXT','WAIT_SECOND_REQUEST'].includes(d.state);
+    if(AGV_MODE&&!['stop','go_home'].includes(a)){b.hidden=true;return}
     if(a==='return_station') b.classList.toggle('hidden',d.return_station_available!==true);
-    if(a==='detect') b.textContent=d.state==='WAIT_SECOND_REQUEST'?'第二面检测':'第一面检测';
+    if(a==='detect') {
+      b.textContent=retrying?(d.station_role==='terminal_photo'?'重拍第二面':'重拍第一面')
+        :d.state==='WAIT_SECOND_REQUEST'?'第二面检测':'第一面检测';
+    }
+    const canDetect=!t.failed&&taskActive&&(retrying?d.retry_available===true:
+      waiting&&!['middle_wait','terminal_photo'].includes(d.station_role)&&!d.motion_wait_reason);
+    const canGoHome=taskFresh&&(t.failed===true?recovery.available===true:(d.go_home_available??waiting));
     b.disabled=busy||!connected||(a==='start'&&(taskActive||!taskFresh||Date.now()<startPendingUntil))
-      ||(a==='detect'&&(!waiting||['middle_wait','terminal_photo'].includes(d.station_role)||!!d.motion_wait_reason))
-      ||(a==='go_home'&&!(d.go_home_available??waiting))||(a==='return_station'&&d.return_station_available!==true);
+      ||(a==='detect'&&!canDetect)
+      ||(a==='stop'&&AGV_MODE&&!taskActive)||(a==='go_home'&&!canGoHome)
+      ||(a==='return_station'&&d.return_station_available!==true);
   });
   const canSend=!busy&&connected&&d.state==='WAIT_RESULT'&&!['mid_photo','terminal_photo','middle_wait'].includes(d.station_role);
   $('sendPoints').disabled=$('sendCoordinates').disabled=!canSend;
 }
 async function api(path,data){const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Control-Token':TOKEN},body:JSON.stringify(data)});const body=await res.json();if(!res.ok)throw Error(body.error||'请求失败');return body}
-async function act(action){if(busy)return;if(action==='stop'&&!confirm('确认中止当前任务？'))return;if(action==='return_station'&&!confirm('确认本批第二面检测已完成，收臂后返回第一面拍照位？'))return;if(action==='go_home'&&!confirm('确认请求返回充电？请确认机械臂已安全回位。'))return;if(action==='start')startPendingUntil=Date.now()+5000;busy=true;render(state||{});say('发送：'+({start:'启动任务',detect:'检测',return_station:'返回第一面拍照位',go_home:'返回充电',stop:'中止任务'}[action]),'me');try{const out=await api('/api/action',{action});if(action==='start'&&!out.response.ok)startPendingUntil=0;say((out.response.ok?'已受理':'机器人拒绝')+' · '+(out.response.reason||out.response.disposition||'等待状态更新')+' · ID '+out.message_id,out.response.ok?'':'err')}catch(e){say('发送失败：'+e.message,'err')}finally{busy=false;if(state)render(state)}}
+async function act(action){if(busy)return;if(action==='stop'&&!confirm('确认中止当前任务？'))return;if(action==='return_station'&&!confirm('确认本批第二面检测已完成，收臂后返回第一面拍照位？'))return;if(action==='go_home'){
+  const recovery=state?.robot_status?.task?.data?.return_recovery;
+  const message=recovery?.retracting
+    ?'机械臂将先沿本轮点位收回行车位，再返回充电。请确认机械臂和回桩通道畅通。'
+    :'确认请求返回充电？请确认回桩通道畅通。';
+  if(!confirm(message))return
+}
+if(action==='start')startPendingUntil=Date.now()+5000;busy=true;render(state||{});say('发送：'+({start:'启动任务',detect:'检测',return_station:'返回第一面拍照位',go_home:'返回充电',stop:'中止任务'}[action]),'me');try{const out=await api('/api/action',{action});if(action==='start'&&!out.response.ok)startPendingUntil=0;say((out.response.ok?'已受理':'机器人拒绝')+' · '+(out.response.reason||out.response.disposition||'等待状态更新')+' · ID '+out.message_id,out.response.ok?'':'err')}catch(e){say('发送失败：'+e.message,'err')}finally{busy=false;if(state)render(state)}}
 document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>act(b.dataset.action));
 $('addCoordinate').onclick=addCoordinateRow;
 $('sendCoordinates').onclick=async()=>{if(busy)return;let points;try{points=selectedCoordinates()}catch(e){return say(e.message,'err')}const preview=points.map(p=>`${p.point_id}: [${p.xyz_mm.join(', ')}] mm`).join('\n');if(!confirm('确认发送以下相机光学坐标？机器人受理后将按任务流程使用这些检测点。\n\n'+preview))return;busy=true;render(state||{});say('发送XYZ检测坐标：'+points.length+'个点','me');try{const out=await api('/api/coordinates',{points});say((out.response.ok?'已受理':'机器人拒绝')+' · '+(out.response.reason||out.response.disposition||'等待检测状态')+' · ID '+out.message_id,out.response.ok?'':'err')}catch(e){say('坐标发送失败：'+e.message,'err')}finally{busy=false;if(state)render(state)}};
 $('sendPoints').onclick=async()=>{if(busy)return;const file=$('resultFile').value.trim();if(!file)return say('请填写本机结果文件路径','err');if(!confirm('确认该文件使用本轮真实照片和深度数据生成？'))return;busy=true;render(state||{});say('发送检测点：'+file,'me');try{const out=await api('/api/points',{file});say((out.response.ok?'已受理':'机器人拒绝')+' · '+(out.response.reason||out.response.disposition||'等待检测状态')+' · ID '+out.message_id,out.response.ok?'':'err')}catch(e){say('发送失败：'+e.message,'err')}finally{busy=false;if(state)render(state)}};
 async function poll(){try{const res=await fetch('/api/state',{cache:'no-store'});if(!res.ok)throw Error('状态服务异常');render(await res.json())}catch(e){const c=$('connection');c.textContent='本机页面服务异常';c.className='pill bad'}}
-addCoordinateRow();poll();setInterval(poll,2000);
+if(AGV_MODE){
+  document.title='AGV 本机监控';
+  txt('pageTitle','AGV 本机监控');
+  txt('pageSubtitle','底盘、机械臂与任务状态');
+  $('heartbeat').hidden=true;
+  document.querySelectorAll('[data-inspection-control]').forEach(section=>section.hidden=true);
+  render({});
+} else {
+  addCoordinateRow();
+}
+poll();setInterval(poll,2000);
 </script>
 </body>
 </html>

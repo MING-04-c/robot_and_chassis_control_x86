@@ -10,7 +10,7 @@ ros_workspace_override=''
 usage() {
   echo 'Usage: sudo bash install_autostart.sh [--start] [--with-robot-service] [--user LOGIN] [--workspace PATH]'
   echo '  Default: install and enable power loss protection for the next boot.'
-  echo '  --start: start or restart the local UPS dashboard now; automatic shutdown starts shielded.'
+  echo '  --start: start or restart the UPS monitoring service now, with automatic shutdown enabled.'
   echo '  --with-robot-service: also install the optional managed ROS unit; do not start/enable ROS.'
   echo '  User/workspace are auto-detected; --user/--workspace override them explicitly.'
   echo '  Existing settings are preserved; missing local user/workspace are repaired with a backup.'
@@ -152,13 +152,13 @@ fi
 
 /usr/bin/systemctl daemon-reload
 /usr/bin/systemctl enable power-loss-protection.service
-echo 'Power loss protection is enabled for every boot. No login or terminal is required.'
+echo 'The UPS monitoring service starts at boot with automatic shutdown enabled.'
 if "$start_now"; then
-  echo 'Starting the UPS dashboard with automatic shutdown shielded. Exit any foreground UPS monitor first.'
+  echo 'Starting the UPS service with automatic shutdown enabled. Exit any foreground UPS monitor first.'
   /usr/bin/systemctl restart power-loss-protection.service
 else
   echo 'The service was not started/restarted by this installer.'
-  echo 'To activate now: sudo systemctl start power-loss-protection.service'
+  echo 'To start monitoring now: sudo systemctl start power-loss-protection.service'
 fi
 echo 'Local dashboard: http://127.0.0.1:8765/'
 echo 'Status: sudo systemctl status power-loss-protection.service --no-pager'

@@ -111,6 +111,7 @@ class IndustrialPC(Node):
         self.detect_camera = self.create_client(Trigger, '/camera_detection_task/detect')
         self.return_station = self.create_client(Trigger, '/camera_detection_task/return_station')
         self.go_home = self.create_client(Trigger, '/camera_detection_task/go_home')
+        self.recover_home = self.create_client(Trigger, '/task_controller/recover_home')
         self.resume_pub = self.create_publisher(Empty, "/line_follow/resume", 10)
         self.create_subscription(String, "/task_controller/status",
                                  lambda msg: self.cache_status("task", msg), retained)
@@ -398,6 +399,11 @@ class IndustrialPC(Node):
         client = {"start": self.start_task, "stop": self.stop_task,
                   "capture": self.capture_camera, 'detect': self.detect_camera, 'go_home': self.go_home,
                   'return_station': self.return_station}[action]
+        if action == 'go_home':
+            task = self.robot_status().get('task') or {}
+            data = task.get('data') or {}
+            if task.get('fresh') and data.get('failed') is True:
+                client = self.recover_home
         if not client.service_is_ready():
             self.finish_command(identity, self.ack(False, message_id=identity,
                                 reason="任务服务未启动；请先在树莓派启动对应任务launch"))

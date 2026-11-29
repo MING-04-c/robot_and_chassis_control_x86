@@ -1,0 +1,17 @@
+变速箱检测报告
+检测编号：20261124_145238_b57fbb36
+变速箱型号：FL200
+开始时间：2026-11-24T14:52:38+08:00
+结束时间：2026-11-24T15:06:24+08:00
+任务状态：未完成
+综合判定：未判定
+膜厚标准（μm）：{"minimum": 120.0, "maximum": 130.0}
+
+检测结果：
+
+图像清单：
+face1：images/face1.jpg SHA256=ec2d739897152a8395cc201a918965c968ff5c2d1998eb0af7cea030adfb8aa4
+face2：images/face2.png SHA256=928633827596e41a0a8ba1e38315e9d3e7fbc4430a755ee953cc84f5ae6997e2
+depth_rgb：images/depth_rgb.png SHA256=13779f01138b1c133b9b38f59034955a67fc904f6573782433098f1a007163ca
+
+结果文件清单：

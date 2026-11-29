@@ -1,0 +1,13 @@
+{"time": "2026-11-24T14:52:38+08:00", "message": "任务创建", "fields": {"gearbox_model": "FL200", "standard_um": {"minimum": 120.0, "maximum": 130.0}}}
+{"time": "2026-11-24T14:52:38+08:00", "message": "生产配置已保存：型号=FL200，膜厚标准={'minimum': 120.0, 'maximum': 130.0}", "fields": {}}
+{"time": "2026-11-24T14:52:38+08:00", "message": "发送机器人请求：start，message_id=0f78bc943bf04e068c0a2de612ff5369", "fields": {}}
+{"time": "2026-11-24T14:52:47+08:00", "message": "start 通信失败：[Errno 113] 没有到主机的路由。请先查询状态，避免重复发送新命令。", "fields": {}}
+{"time": "2026-11-24T14:53:48+08:00", "message": "图像入档", "fields": {"key": "face1", "sha256": "ec2d739897152a8395cc201a918965c968ff5c2d1998eb0af7cea030adfb8aa4"}}
+{"time": "2026-11-24T14:53:49+08:00", "message": "已人工导入第一面 · 海康漏喷原图：/media/abc/D6A0A29CA0A2831B/visual-inspection/test-seg/yoloseg-test1/original_images/seg-76.jpg", "fields": {}}
+{"time": "2026-11-24T14:54:03+08:00", "message": "图像入档", "fields": {"key": "face2", "sha256": "928633827596e41a0a8ba1e38315e9d3e7fbc4430a755ee953cc84f5ae6997e2"}}
+{"time": "2026-11-24T14:54:03+08:00", "message": "已人工导入第二面 · 海康漏装原图：/media/abc/D6A0A29CA0A2831B/visual-inspection/test/yolo-test3/images/train/yolo-115.png", "fields": {}}
+{"time": "2026-11-24T14:54:22+08:00", "message": "图像入档", "fields": {"key": "depth_rgb", "sha256": "32ebcc63c88f60b382e6bd561a2c566c50bdcf6d200d88a4f6d661697967c18b"}}
+{"time": "2026-11-24T14:54:22+08:00", "message": "已人工导入第一面 · 深度相机 RGB 原图：/home/abc/桌面/深度图/hao5/rgb_001.png", "fields": {}}
+{"time": "2026-11-24T14:55:28+08:00", "message": "图像入档", "fields": {"key": "depth_rgb", "sha256": "13779f01138b1c133b9b38f59034955a67fc904f6573782433098f1a007163ca"}}
+{"time": "2026-11-24T14:55:28+08:00", "message": "已人工导入第一面 · 深度相机 RGB 原图：/home/abc/桌面/深度图/hao6/rgb_001.png", "fields": {}}
+{"time": "2026-11-24T15:06:24+08:00", "message": "任务归档", "fields": {"status": "未完成", "verdict": "未判定"}}

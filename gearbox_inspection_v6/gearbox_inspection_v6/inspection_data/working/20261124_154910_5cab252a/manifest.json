@@ -1,0 +1,18 @@
+{
+  "schema": "gearbox_inspection_session_v1",
+  "session_id": "20261124_154910_5cab252a",
+  "gearbox_model": "FL200",
+  "started_at": "2026-11-24T15:49:10+08:00",
+  "finished_at": "2026-11-24T16:02:24+08:00",
+  "status": "未完成",
+  "verdict": "未判定",
+  "thickness_standard_um": {
+    "minimum": 120.0,
+    "maximum": 130.0
+  },
+  "images": {},
+  "artifacts": {},
+  "results": {},
+  "robot": {},
+  "retention_months_minimum": 6
+}

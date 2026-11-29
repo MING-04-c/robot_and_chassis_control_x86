@@ -63,8 +63,12 @@ def station_cycle_config(config, poses):
             step['target_pose'].update(
                 position=coordinates(pose['position'], 3, name+'.'+stage+'.position'),
                 orientation=coordinates(pose['orientation'], 3, name+'.'+stage+'.orientation'))
-        for step, outbound in zip(extra_in+inward_moves, reversed(outward_moves[:-1])):
+            step['record_joint_waypoint'] = f'{name}.{stage}'
+        for index, step in enumerate(extra_in+inward_moves, 1):
+            outbound = outward_moves[-1-index]
             step['target_pose'] = deepcopy(outbound['target_pose'])
+            step['return_joint_waypoint'] = outbound['record_joint_waypoint']
+            step['return_from_joint_waypoint'] = outward_moves[-index]['record_joint_waypoint']
         for step in outgoing+incoming:
             if step['action'] == 'arm_posture':
                 step['posture'] = name+'_'+transition_sources[step['posture']]

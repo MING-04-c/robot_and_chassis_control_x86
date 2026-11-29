@@ -1,0 +1,8 @@
+{
+  "models": [
+    "FL200"
+  ],
+  "current_model": "FL200",
+  "thickness_min_um": "120",
+  "thickness_max_um": "130"
+}

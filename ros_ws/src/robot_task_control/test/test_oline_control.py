@@ -93,6 +93,52 @@ def test_first_and_next_detect_both_request_a_new_capture():
         assert not CameraDetectionOline.detect_request(node, Trigger.Request(), Trigger.Response()).success
 
 
+@pytest.mark.parametrize('role, phase, error', [
+    ('middle_detect', 'RUNNING', '关节、原始力或滤波力数据超时'),
+    ('terminal_photo', 'CAPTURE', '拍照或发送失败，取消本轮；退出码=1'),
+])
+def test_station_can_retry_with_a_new_batch_only_after_readiness(role, phase, error):
+    node = task()
+    node.phase = phase
+    node.station_role = role
+    node.snapshot = {'base_T_camera': []}
+    node.detect = {'state': 'FAULT'}
+    node.stop_capture = Mock()
+    node.retry_issue = Mock(return_value='等待拍照位')
+    node.expected_point_ids = {'a', 'b'}
+    node.completed_point_ids = {'a'}
+    CameraDetectionOline.fail(node, error)
+    assert node.phase == 'WAIT_RETRY'
+    assert not CameraDetectionOline.detect_request(node, None, Trigger.Response()).success
+    node.reset_cycle.assert_not_called()
+    node.retry_issue.return_value = ''
+    assert CameraDetectionOline.detect_request(node, None, Trigger.Response()).success
+    assert node.phase == 'WAIT_READY'
+    node.reset_cycle.assert_called_once_with(True)
+    assert node.expected_point_ids == {'a', 'b'} and node.completed_point_ids == {'a'}
+
+
+def test_new_station_stage_can_start_after_confirmed_feedback_fault():
+    from time import monotonic
+    node = object.__new__(CameraDetectionOline)
+    node.phase = 'FAULT'
+    node.detail = '关节、原始力或滤波力数据超时'
+    node.operator_stop_at = node.cancel_future = None
+    node.detect_at = monotonic()
+    node.detect = {'state': 'FAULT', 'stop_confirmed': False}
+    node.reset_for_new_task = Mock()
+    node.transition = Mock(side_effect=lambda phase, detail: setattr(node, 'phase', phase))
+    with patch.object(CameraDetectionTask, 'start_request') as start:
+        node.start_request(None, Trigger.Response())
+        node.reset_for_new_task.assert_not_called()
+        assert node.phase == 'FAULT'
+        node.detect['stop_confirmed'] = True
+        node.start_request(None, Trigger.Response())
+        node.reset_for_new_task.assert_called_once()
+        assert node.phase == 'IDLE'
+        assert start.call_count == 2
+
+
 def test_go_home_is_separate_from_stop_and_never_interrupts_contact():
     node = task('RUNNING')
     assert not CameraDetectionOline.go_home_request(node, Trigger.Request(), Trigger.Response()).success

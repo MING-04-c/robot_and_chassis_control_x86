@@ -1,4 +1,5 @@
 """Offline tests: no UPS access, ROS motion, service mutations or shutdown."""
+from contextlib import nullcontext
 import json
 from io import BytesIO
 from pathlib import Path
@@ -223,7 +224,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('200 OK', request('POST', '/api/shield', headers))
         self.assertFalse(self.dashboard.armed)
 
-    def test_monitor_shields_at_boot_and_times_enabled_shutdown_from_fresh_samples(self):
+    def test_manual_dashboard_shields_until_enabled(self):
         now = 0.
         main = dict(sample(), fault=0)
         backup = dict(sample(True), fault=0)
@@ -251,6 +252,47 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(now, 8.)
         self.assertTrue(self.dashboard.state()['committed'])
         self.assertTrue(any('SHUTDOWN SHIELDED' in line for line in logs.output))
+
+    def test_service_launch_arms_dashboard_without_user_input(self):
+        unit = (ROOT/'systemd/power-loss-protection.service').read_text()
+        entrypoint = next(line for line in unit.splitlines() if line.startswith('ExecStart='))
+        self.assertIn('--dashboard --arm-on-startup', entrypoint)
+        with patch.object(sys, 'argv', ['guard', 'run', '--config', str(ROOT/'config.json'),
+                                       '--dashboard', '--arm-on-startup']), \
+                patch.object(Dashboard, 'serve', return_value=nullcontext()), \
+                patch.object(guard, 'monitor') as monitor:
+            self.assertEqual(guard.main(), 0)
+        dashboard = monitor.call_args.args[1]
+        self.assertTrue(dashboard.state()['armed'])
+        self.assertFalse(dashboard.state()['committed'])
+        dashboard.set_armed(False)
+        self.assertFalse(dashboard.state()['armed'])
+
+    def test_automatic_startup_shutdown_waits_for_valid_uninterrupted_data(self):
+        dashboard = Dashboard(self.config, arm_on_startup=True)
+        now = 0.
+        backup = dict(sample(True), fault=0)
+        readings = iter([(0., TimeoutError()), (.5, backup), (1., backup),
+                         (1.5, modbus.ProtocolError('bad frame')),
+                         (2., backup), (3., backup), (4., backup), (5., backup)])
+
+        def read(_config):
+            nonlocal now
+            now, value = next(readings)
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.config.update(latch_file=str(Path(tmp)/'latch.json'), ready_file=str(Path(tmp)/'ready.json'))
+            with patch("builtins.open", mock_open()), patch.object(guard.fcntl, "flock"), \
+                    patch.object(guard.os, "geteuid", return_value=0), \
+                    patch.object(guard.time, "monotonic", side_effect=lambda: now), \
+                    patch.object(guard.time, "sleep"), patch.object(guard, "read_sample", side_effect=read), \
+                    patch.object(guard, "shutdown") as shutdown, self.assertLogs(guard.LOG):
+                guard.monitor(self.config, dashboard)
+            shutdown.assert_called_once_with(self.config, 'UPS BACKUP confirmed')
+        self.assertEqual(now, 5.)
 
 
 class ShutdownTests(unittest.TestCase):
